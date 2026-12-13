@@ -172,6 +172,7 @@ internal class KeySlot(
         
         fun tryUnwrap(kek: ByteArray, slot: KeySlot): ByteArray? {
             // Используем AEAD для расшифровки
+            // В соответствии с архитектурой, используем реализацию из platform-vault
             val aead = XChaCha20Poly1305()
             
             // Создаем AAD из данных слота
