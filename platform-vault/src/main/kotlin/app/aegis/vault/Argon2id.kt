@@ -23,12 +23,10 @@ internal object Argon2id {
      * @return производный ключ
      */
     fun deriveKek(pass: CharArray, salt: ByteArray, params: Argon2Params): ByteArray {
-        // Преобразуем CharArray в UTF-8 байты для передачи в JNI
-        val passBytes = CharArrayToUtf8ByteArray(pass)
-        
         try {
+            // Вызываем нативную функцию напрямую с CharArray
             val result = deriveKekNative(
-                passBytes,
+                pass,
                 salt,
                 params.m,
                 params.t,
@@ -37,36 +35,20 @@ internal object Argon2id {
             
             // Затираем пароль после использования
             java.util.Arrays.fill(pass, '\u0000')
-            java.util.Arrays.fill(passBytes, 0.toByte())
             
             return result
         } catch (e: Exception) {
             // Затираем пароль в случае ошибки
             java.util.Arrays.fill(pass, '\u0000')
-            java.util.Arrays.fill(passBytes, 0.toByte())
             throw e
         }
-    }
-    
-    /**
-     * Преобразует CharArray в UTF-8 байтовый массив.
-     */
-    private fun CharArrayToUtf8ByteArray(chars: CharArray): ByteArray {
-        val buffer = ByteBuffer.allocate(chars.size * 2) // UTF-16
-        buffer.order(ByteOrder.BIG_ENDIAN)
-        
-        for (c in chars) {
-            buffer.putChar(c)
-        }
-        
-        return buffer.array()
     }
     
     /**
      * Нативный метод для вычисления ключа с использованием Argon2id.
      */
     private external fun deriveKekNative(
-        pass: ByteArray,
+        pass: CharArray,
         salt: ByteArray,
         m: Int,
         t: Int,
