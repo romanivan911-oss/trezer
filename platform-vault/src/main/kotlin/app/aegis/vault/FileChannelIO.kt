@@ -18,15 +18,15 @@ internal class FileChannelIO(
         val channel = this.channel ?: throw IllegalStateException("File not opened")
         
         val offset = i * chunkSize.toLong()
-        val buffer = ByteArray(chunkSize)
+        val buffer = ByteBuffer.allocate(chunkSize)
         
         // Читаем чанк
-        val bytesRead = channel.read(ByteBuffer.wrap(buffer), offset)
+        val bytesRead = channel.read(buffer, offset)
         if (bytesRead < chunkSize) {
             throw RuntimeException("Failed to read complete chunk")
         }
         
-        return buffer
+        return buffer.array()
     }
     
     override fun writeChunk(i: Int, b: ByteArray) {
