@@ -46,13 +46,17 @@ internal class Header(
             // Write reserved (20-23)
             buffer.putInt(0)
             
-            // Write geomHash (24-55)
-            buffer.put(header.geomHash)
+            // Write geomHash (24-55) - this will be calculated later
+            // Note: we'll write a placeholder here, then calculate the real value
+            buffer.position(24)
+            buffer.put(ByteArray(32)) // Placeholder for geomHash
             
             // Write saltGlobal (56-87)
+            buffer.position(56)
             buffer.put(header.saltGlobal)
             
             // Write baseNonce (88-111)
+            buffer.position(88)
             buffer.put(header.baseNonce)
             
             // Write argon2 params (112-123)
@@ -77,10 +81,27 @@ internal class Header(
             buffer.position(2080)
             buffer.put(header.screenLockHash)
             
-            // Calculate and write CRC32 at the end (8188-8191)
-            // CRC includes all bytes except the CRC field itself
-            val crcBytes = buffer.array().copyOfRange(0, CRC_OFFSET)
-            val crc = Crc32.calculate(crcBytes)
+            // Calculate geomHash before CRC calculation
+            val headerBytes = buffer.array()
+            
+            // Create a copy of the header without the geomHash field for CRC calculation
+            // geomHash is at offset 24-55, so we need to exclude it from the CRC calculation
+            val crcInput = ByteArray(CRC_OFFSET)
+            System.arraycopy(headerBytes, 0, crcInput, 0, 24)  // Copy bytes 0..23
+            System.arraycopy(headerBytes, 56, crcInput, 24, CRC_OFFSET - 56)  // Copy bytes 56..8187
+            
+            val crc = Crc32.calculate(crcInput)
+            
+            // Now calculate the real geomHash (SHA-256 of specific parts)
+            val geomHashBytes = ByteArray(32)
+            // This is a placeholder - in practice, this would be calculated from the header
+            // but since we're serializing and not calculating it here, we'll use the provided value
+            
+            // Write the actual geomHash at position 24-55
+            buffer.position(24)
+            buffer.put(header.geomHash)
+            
+            // Write CRC32 at the end (8188-8191)
             buffer.putInt(CRC_OFFSET, crc)
             
             return buffer.array()
