@@ -64,15 +64,17 @@ internal class Header(
             buffer.putInt(0)
             
             // Write slots (128-639) - 4 slots * 128 bytes each = 512 bytes
+            buffer.position(128)
             for (slot in header.slots) {
                 buffer.put(slot.serialize())
             }
             
-            // Skip to screenLockSalt position (2048-2079)
+            // Write screenLockSalt (2048-2079)
             buffer.position(2048)
             buffer.put(header.screenLockSalt)
             
             // Write screenLockHash (2080-2111)
+            buffer.position(2080)
             buffer.put(header.screenLockHash)
             
             // Calculate and write CRC32 at the end (8188-8191)
