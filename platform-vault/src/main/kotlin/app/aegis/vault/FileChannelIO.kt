@@ -2,6 +2,7 @@ package app.aegis.vault
 
 import java.io.File
 import java.io.RandomAccessFile
+import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import kotlin.math.min
 
@@ -20,7 +21,7 @@ internal class FileChannelIO(
         val buffer = ByteArray(chunkSize)
         
         // Читаем чанк
-        val bytesRead = channel.read(java.nio.ByteBuffer.wrap(buffer), offset)
+        val bytesRead = channel.read(ByteBuffer.wrap(buffer), offset)
         if (bytesRead < chunkSize) {
             throw RuntimeException("Failed to read complete chunk")
         }
@@ -32,7 +33,7 @@ internal class FileChannelIO(
         val channel = this.channel ?: throw IllegalStateException("File not opened")
         
         val offset = i * chunkSize.toLong()
-        val buffer = java.nio.ByteBuffer.wrap(b)
+        val buffer = ByteBuffer.wrap(b)
         
         // Записываем чанк
         val bytesWritten = channel.write(buffer, offset)
