@@ -2,6 +2,7 @@ package app.aegis.vault
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.system.measureTimeMillis
 
 /**
  * JNI-обёртка для Argon2id.
@@ -101,6 +102,27 @@ internal object Argon2id {
             require(t >= 1) { "Значение t должно быть не менее 1" }
             require(p >= 1) { "Значение p должно быть не менее 1" }
         }
+    }
+    
+    /**
+     * Тест производительности Argon2id с замером времени.
+     * Этот метод предназначен для тестирования производительности в разработке,
+     * но не должен использоваться в production коде.
+     */
+    internal fun testPerformance() {
+        // Для целей тестирования можно использовать параметры по умолчанию
+        val params = Argon2Params(m = 65536, t = 3, p = 4)
+        
+        // Генерируем тестовый пароль и соль
+        val testPass = CharArray(10) { 'a' }
+        val testSalt = ByteArray(32) { 0x00 }
+        
+        // Замеряем время выполнения
+        val timeMillis = measureTimeMillis {
+            deriveKek(testPass, testSalt, params)
+        }
+        
+        println("Время выполнения Argon2id: $timeMillis мс")
     }
 }
 ```
