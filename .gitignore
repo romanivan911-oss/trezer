@@ -1,0 +1,9 @@
+TASK.md
+PROJECT_MAP.md
+night_worker.log
+.gradle/
+.idea/
+build/
+**/build/
+*.apk
+*.gguf
