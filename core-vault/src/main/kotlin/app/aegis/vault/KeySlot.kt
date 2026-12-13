@@ -133,6 +133,42 @@ internal class KeySlot(
             
             return buffer.array()
         }
+        
+        fun wrapAad(
+            magic: Int,
+            version: Int,
+            index: Int,
+            m: Int,
+            t: Int,
+            p: Int,
+            geomHash: ByteArray
+        ): ByteArray {
+            // AAD = magic ‖ version ‖ index(u8) ‖ m ‖ t ‖ p ‖ geomHash
+            val buffer = ByteBuffer.allocate(41).order(ByteOrder.LITTLE_ENDIAN)
+            
+            // Write magic (u32)
+            buffer.putInt(magic)
+            
+            // Write version (u16)
+            buffer.putShort(version.toShort())
+            
+            // Write index (u8)
+            buffer.put(index.toByte())
+            
+            // Write m (u32)
+            buffer.putInt(m)
+            
+            // Write t (u32)
+            buffer.putInt(t)
+            
+            // Write p (u32)
+            buffer.putInt(p)
+            
+            // Write geomHash (32 bytes)
+            buffer.put(geomHash)
+            
+            return buffer.array()
+        }
     }
 }
 ```
