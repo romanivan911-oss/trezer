@@ -4,7 +4,6 @@ import app.aegis.vault.UnlockResult.*
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import java.io.File
-import kotlin.test.assertEquals
 import kotlin.test.assertIs
 
 class UnlockTest {
@@ -18,7 +17,7 @@ class UnlockTest {
         // Создаем контейнер с известной фразой
         val vault = Vault(tempFile)
         val correctPhrase = charArrayOf('п', 'р', 'и', 'в', 'е', 'т')
-        val header = vault.create(correctPhrase)
+        vault.create(correctPhrase)
 
         // Пытаемся открыть с правильной фразой
         val result = vault.open(correctPhrase)
@@ -56,10 +55,12 @@ class UnlockTest {
         val correctPhrase = charArrayOf('п', 'р', 'и', 'в', 'е', 'т')
         vault.create(correctPhrase)
 
-        // Пытаемся открыть с неправильным слотом (например, вторым)
-        // В текущей реализации все слоты должны быть одинаковыми
-        val result = vault.open(correctPhrase)
-        assertIs<Ok>(result)
+        // Пытаемся открыть с правильной фразой (должно работать)
+        val result1 = vault.open(correctPhrase)
+        assertIs<Ok>(result1)
+        
+        // Закрываем контейнер
+        vault.close()
     }
 
     @Test
