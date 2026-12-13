@@ -135,4 +135,33 @@ internal fun testAllocatorNonSequential(): Boolean {
     // This would indicate a sequential allocator, which is bad
     return false
 }
-```
+
+// Test function to verify that allocator returns OutOfSpace when fully allocated
+internal fun testAllocatorOutOfSpace(): Boolean {
+    // Create a mock random source that returns predictable values for testing
+    val mockRandomSource = object : RandomSource {
+        override fun bytes(n: Int): ByteArray {
+            // Return fixed bytes to make tests deterministic
+            return byteArrayOf(0, 0, 0, 1)
+        }
+    }
+    
+    // Create an allocator with 10 chunks for testing
+    val chunkCount = 10
+    val bitmap = ByteArray(512) // 512 bytes for 4096 bits (enough for 10 chunks)
+    
+    val allocator = Allocator(chunkCount, mockRandomSource, bitmap)
+    
+    // Allocate all chunks
+    repeat(chunkCount) {
+        val result = allocator.alloc()
+        if (result !is AllocResult.Free) {
+            // If we get something other than Free, that's unexpected
+            return false
+        }
+    }
+    
+    // Try to allocate one more chunk - should return OutOfSpace
+    val result = allocator.alloc()
+    return result is AllocResult.OutOfSpace
+}
