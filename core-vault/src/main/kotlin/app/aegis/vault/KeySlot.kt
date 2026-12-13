@@ -169,6 +169,31 @@ internal class KeySlot(
             
             return buffer.array()
         }
+        
+        fun tryUnwrap(kek: ByteArray, slot: KeySlot): ByteArray? {
+            // Используем AEAD для расшифровки
+            val aead = XChaCha20Poly1305()
+            
+            // Создаем AAD из данных слота
+            val aad = wrapAad(
+                MAGIC,
+                2, // version
+                0, // slot index (не используется в данном случае)
+                slot.m,
+                slot.t,
+                slot.p,
+                ByteArray(32) // geomHash не нужен для расшифровки
+            )
+            
+            // Пытаемся расшифровать данные слота с помощью KEK
+            val plain = aead.openOrNull(kek, slot.nonce, slot.ct + slot.tag, aad)
+            
+            return if (plain != null) {
+                plain
+            } else {
+                null
+            }
+        }
     }
 }
 ```
