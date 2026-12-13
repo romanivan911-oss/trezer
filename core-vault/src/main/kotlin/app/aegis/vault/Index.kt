@@ -2,7 +2,6 @@ package app.aegis.vault
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.security.MessageDigest
 
 internal data class FileEntry(
     val name: String,
@@ -22,7 +21,6 @@ internal class Index(
     companion object {
         private const val MAGIC = 0x53474541 // AEGS in little endian
         private const val VERSION = 1
-        private const val HEADER_SIZE = 8
 
         fun serialize(index: Index): ByteArray {
             val buffer = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
