@@ -2,7 +2,8 @@ package app.aegis.vault
 
 import android.os.Build
 import java.io.File
-import java.lang.reflect.Method
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 
 /**
  * Атомарное переименование файла внутри одного каталога с fsync каталога на API 26+
@@ -36,12 +37,12 @@ internal object AtomicRename {
     }
     
     /**
-     * Выполняет fsync для каталога через рефлексию, если возможно
+     * Выполняет fsync для каталога
      */
     private fun syncDirectory(directory: File) {
         try {
             // Используем стандартный способ fsync для каталога
-            val channel = java.nio.channels.FileChannel.open(directory.toPath())
+            val channel = FileChannel.open(directory.toPath(), StandardOpenOption.READ)
             channel.force(true)
             channel.close()
         } catch (e: Exception) {
