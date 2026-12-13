@@ -80,52 +80,96 @@ internal class Index(
             val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             
             // Read magic
+            if (buffer.remaining() < 4) {
+                throw Corrupt("Invalid index: insufficient data for magic")
+            }
             val magic = buffer.getInt()
             if (magic != MAGIC) {
-                throw IllegalArgumentException("Invalid magic")
+                throw Corrupt("Invalid index: wrong magic")
             }
             
             // Read version
+            if (buffer.remaining() < 4) {
+                throw Corrupt("Invalid index: insufficient data for version")
+            }
             val version = buffer.getInt()
             if (version != VERSION) {
-                throw IllegalArgumentException("Unsupported version")
+                throw Corrupt("Invalid index: unsupported version")
             }
             
             // Read file count as varint
-            val fileCount = readVarInt(buffer)
+            if (buffer.remaining() < 1) {
+                throw Corrupt("Invalid index: insufficient data for file count")
+            }
+            val fileCount = try {
+                readVarInt(buffer)
+            } catch (e: IllegalArgumentException) {
+                throw Corrupt("Invalid index: malformed varint for file count", e)
+            }
             
             val entries = mutableListOf<FileEntry>()
             for (i in 0 until fileCount) {
                 // Read name length (u16)
+                if (buffer.remaining() < 2) {
+                    throw Corrupt("Invalid index: insufficient data for name length")
+                }
                 val nameLen = buffer.getShort().toInt() and 0xFFFF
                 
                 // Read name (UTF-8 bytes)
+                if (buffer.remaining() < nameLen) {
+                    throw Corrupt("Invalid index: insufficient data for name")
+                }
                 val nameBytes = ByteArray(nameLen)
                 buffer.get(nameBytes)
                 val name = String(nameBytes)
                 
                 // Read format (u8)
+                if (buffer.remaining() < 1) {
+                    throw Corrupt("Invalid index: insufficient data for format")
+                }
                 val format = buffer.get().toInt() and 0xFF
                 
                 // Read size (u64)
+                if (buffer.remaining() < 8) {
+                    throw Corrupt("Invalid index: insufficient data for size")
+                }
                 val size = buffer.getLong()
                 
                 // Read chunk count (u32)
+                if (buffer.remaining() < 4) {
+                    throw Corrupt("Invalid index: insufficient data for chunk count")
+                }
                 val chunkCount = buffer.getInt()
                 
                 // Read chunk IDs as varints
                 val chunkIds = mutableListOf<Int>()
                 for (j in 0 until chunkCount) {
-                    chunkIds.add(readVarInt(buffer))
+                    if (buffer.remaining() < 1) {
+                        throw Corrupt("Invalid index: insufficient data for chunk ID")
+                    }
+                    try {
+                        chunkIds.add(readVarInt(buffer))
+                    } catch (e: IllegalArgumentException) {
+                        throw Corrupt("Invalid index: malformed varint for chunk ID", e)
+                    }
                 }
                 
                 // Read created at (u64)
+                if (buffer.remaining() < 8) {
+                    throw Corrupt("Invalid index: insufficient data for created at")
+                }
                 val createdAt = buffer.getLong()
                 
                 // Read updated at (u64)
+                if (buffer.remaining() < 8) {
+                    throw Corrupt("Invalid index: insufficient data for updated at")
+                }
                 val updatedAt = buffer.getLong()
                 
                 // Read SHA-256 hash (32 bytes)
+                if (buffer.remaining() < 32) {
+                    throw Corrupt("Invalid index: insufficient data for SHA-256 hash")
+                }
                 val sha256 = ByteArray(32)
                 buffer.get(sha256)
                 
@@ -143,8 +187,15 @@ internal class Index(
             
             // Read bitmap (remaining bytes)
             val remainingBytes = bytes.size - buffer.position()
+            if (remainingBytes < 0) {
+                throw Corrupt("Invalid index: negative bitmap size")
+            }
             val bitmap = ByteArray(remainingBytes)
-            buffer.get(bitmap)
+            try {
+                buffer.get(bitmap)
+            } catch (e: Exception) {
+                throw Corrupt("Invalid index: failed to read bitmap", e)
+            }
             
             return Index(
                 fileEntries = entries.toList(),
@@ -166,6 +217,9 @@ internal class Index(
             var shift = 0
             
             while (true) {
+                if (!buffer.hasRemaining()) {
+                    throw IllegalArgumentException("Invalid varint: unexpected end of data")
+                }
                 val b = buffer.get().toInt() and 0xFF
                 result = result or ((b and 0x7F) shl shift)
                 
@@ -177,7 +231,7 @@ internal class Index(
                 
                 // Prevent overflow
                 if (shift >= 32) {
-                    throw IllegalArgumentException("Invalid varint")
+                    throw IllegalArgumentException("Invalid varint: too many bytes")
                 }
             }
             
@@ -185,4 +239,6 @@ internal class Index(
         }
     }
 }
-```
+
+// Custom exception for corrupted index data
+internal class Corrupt(message: String, cause: Throwable? = null) : Exception(message, cause)
