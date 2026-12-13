@@ -83,6 +83,110 @@ internal class Header(
             
             return buffer.array()
         }
+        
+        fun deserialize(bytes: ByteArray): Header {
+            if (bytes.size != HEADER_SIZE) {
+                throw IllegalArgumentException("Invalid header size")
+            }
+            
+            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            
+            // Read magic
+            val magic = buffer.getInt(0)
+            if (magic != MAGIC) {
+                throw IllegalArgumentException("Invalid magic")
+            }
+            
+            // Read version
+            val version = buffer.getShort(4).toInt()
+            
+            // Read flags
+            val flags = buffer.getShort(6).toInt()
+            
+            // Read chunkSize
+            val chunkSize = buffer.getInt(8)
+            
+            // Read slotCount
+            val slotCount = buffer.getInt(12)
+            
+            // Read bucketMiB
+            val bucketMiB = buffer.getInt(16)
+            
+            // Read reserved (20-23)
+            buffer.position(20)
+            val reserved1 = buffer.getInt()
+            
+            // Read geomHash (24-55)
+            buffer.position(24)
+            val geomHash = ByteArray(32)
+            buffer.get(geomHash)
+            
+            // Read saltGlobal (56-87)
+            buffer.position(56)
+            val saltGlobal = ByteArray(32)
+            buffer.get(saltGlobal)
+            
+            // Read baseNonce (88-111)
+            buffer.position(88)
+            val baseNonce = ByteArray(24)
+            buffer.get(baseNonce)
+            
+            // Read argon2 params (112-123)
+            buffer.position(112)
+            val m = buffer.getInt()
+            val t = buffer.getInt()
+            val p = buffer.getInt()
+            
+            // Read reserved (124-127)
+            buffer.position(124)
+            val reserved2 = buffer.getInt()
+            
+            // Read slots (128-639)
+            buffer.position(128)
+            val slots = mutableListOf<KeySlot>()
+            for (i in 0 until slotCount) {
+                val slotBytes = ByteArray(128)
+                buffer.get(slotBytes)
+                slots.add(KeySlot.deserialize(slotBytes))
+            }
+            
+            // Read screenLockSalt (2048-2079)
+            buffer.position(2048)
+            val screenLockSalt = ByteArray(32)
+            buffer.get(screenLockSalt)
+            
+            // Read screenLockHash (2080-2111)
+            buffer.position(2080)
+            val screenLockHash = ByteArray(32)
+            buffer.get(screenLockHash)
+            
+            // Calculate CRC32 of header[0..8188)
+            val crcBytes = bytes.copyOfRange(0, CRC_OFFSET)
+            val calculatedCrc = Crc32.calculate(crcBytes)
+            
+            // Read stored CRC32
+            val storedCrc = buffer.getInt(CRC_OFFSET)
+            
+            // If CRC doesn't match, return Corrupt instead of throwing exception
+            if (calculatedCrc != storedCrc) {
+                throw IllegalArgumentException("Header CRC mismatch")
+            }
+            
+            return Header(
+                version,
+                flags,
+                chunkSize,
+                slotCount,
+                bucketMiB,
+                saltGlobal,
+                baseNonce,
+                Argon2Params(m, t, p),
+                geomHash,
+                screenLockSalt,
+                screenLockHash,
+                slots
+            )
+        }
     }
 }
 ```
