@@ -1,7 +1,6 @@
 package app.aegis.vault
 
 import app.aegis.vault.core.crypto.Aead
-import app.aegis.vault.core.crypto.Digest
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
