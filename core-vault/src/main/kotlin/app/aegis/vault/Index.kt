@@ -36,6 +36,9 @@ internal class Index(
             
             // Write each file entry
             for (entry in index.fileEntries) {
+                // Проверяем валидность имени файла перед сериализацией
+                validateFileName(entry.name)
+                
                 // Write name length (u16)
                 buffer.putShort(entry.name.length.toShort())
                 
@@ -123,6 +126,9 @@ internal class Index(
                 buffer.get(nameBytes)
                 val name = String(nameBytes)
                 
+                // Проверяем валидность имени файла при десериализации
+                validateFileName(name)
+                
                 // Read format (u8)
                 if (buffer.remaining() < 1) {
                     throw Corrupt("Invalid index: insufficient data for format")
@@ -203,6 +209,23 @@ internal class Index(
             )
         }
 
+        private fun validateFileName(name: String) {
+            // Проверка максимальной длины имени (255 байт UTF-8)
+            if (name.encodeToByteArray().size > 255) {
+                throw IllegalArgumentException("Имя файла превышает максимальную длину в 255 байт")
+            }
+            
+            // Проверка на наличие ".." в имени
+            if (name.contains("..")) {
+                throw IllegalArgumentException("Имя файла не может содержать '..'")
+            }
+            
+            // Дополнительная проверка: имя не должно быть пустым
+            if (name.isEmpty()) {
+                throw IllegalArgumentException("Имя файла не может быть пустым")
+            }
+        }
+
         private fun writeVarInt(buffer: ByteBuffer, value: Int) {
             var v = value
             while (v >= 0x80) {
@@ -239,6 +262,4 @@ internal class Index(
         }
     }
 }
-
-// Custom exception for corrupted index data
-internal class Corrupt(message: String, cause: Throwable? = null) : Exception(message, cause)
+```
