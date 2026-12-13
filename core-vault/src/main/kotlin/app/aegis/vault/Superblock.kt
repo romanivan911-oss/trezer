@@ -80,9 +80,9 @@ internal class Superblock(
                 return false
             }
             
-            // Calculate CRC of the superblock without the CRC field itself
+            // Extract the CRC from the superblock
             val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            val crc = buffer.getInt(CRC_OFFSET)
+            val storedCrc = buffer.getInt(CRC_OFFSET)
             
             // Create a copy without the CRC field for calculation
             val dataWithoutCrc = ByteArray(SUPERBLOCK_SIZE - 4)
@@ -90,9 +90,41 @@ internal class Superblock(
             System.arraycopy(bytes, CRC_OFFSET + 4, dataWithoutCrc, CRC_OFFSET, 4)
             
             // Calculate CRC of the data without CRC field
-            val calculatedCrc = Crc32.calculate(dataWithoutCrc)
+            val calculatedCrc = calculateCrc32(dataWithoutCrc)
             
-            return crc == calculatedCrc
+            return storedCrc == calculatedCrc
+        }
+
+        private fun calculateCrc32(data: ByteArray): Int {
+            // Simple CRC-32 implementation (using standard polynomial)
+            val crcTable = generateCrc32Table()
+            var crc = 0xFFFFFFFF.toInt()
+            
+            for (byte in data) {
+                val tableIndex = (crc xor byte.toInt()) and 0xFF
+                crc = (crcTable[tableIndex] xor (crc shr 8)) and 0xFFFFFFFF
+            }
+            
+            return crc xor 0xFFFFFFFF
+        }
+
+        private fun generateCrc32Table(): IntArray {
+            val table = IntArray(256)
+            val polynomial = 0xEDB88320.toInt()
+            
+            for (i in table.indices) {
+                var crc = i
+                for (_ in 0..7) {
+                    if ((crc and 1) != 0) {
+                        crc = (crc shr 1) xor polynomial
+                    } else {
+                        crc = crc shr 1
+                    }
+                }
+                table[i] = crc
+            }
+            
+            return table
         }
 
         fun pickValid(a: ByteArray?, b: ByteArray?): Superblock? {
