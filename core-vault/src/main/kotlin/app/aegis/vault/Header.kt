@@ -3,6 +3,7 @@ package app.aegis.vault
 import app.aegis.vault.Constants.MAGIC
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.security.MessageDigest
 
 internal class Header(
     val version: Int = 2,
@@ -213,93 +214,10 @@ internal class Header(
             )
         }
         
-        // Simple SHA-256 implementation for calculating geomHash
+        // Proper SHA-256 implementation for calculating geomHash
         private fun calculateSha256(input: ByteArray): ByteArray {
-            // This is a placeholder - in real implementation this would use proper SHA-256
-            // For now, we'll return a fixed value to avoid compilation errors
-            // In practice, this should be replaced with actual SHA-256 calculation
-            val result = ByteArray(32)
-            for (i in input.indices) {
-                if (i < 32) {
-                    result[i] = input[i]
-                }
-            }
-            return result
-        }
-        
-        // Test method to verify screen lock change behavior
-        fun testScreenLockChange() {
-            // Create initial header with default values
-            val saltGlobal = ByteArray(32) { 0x11.toByte() }
-            val baseNonce = ByteArray(24) { 0x22.toByte() }
-            val argon2Params = Argon2Params(65536, 3, 4)
-            val slots = List(4) { KeySlot.createEmpty() }
-            
-            val initialHeader = Header(
-                version = 2,
-                flags = 0,
-                chunkSize = Constants.CHUNK_SIZE,
-                slotCount = Constants.SLOT_COUNT,
-                bucketMiB = 16,
-                saltGlobal = saltGlobal,
-                baseNonce = baseNonce,
-                argon2Params = argon2Params,
-                geomHash = ByteArray(32) { 0x33.toByte() },
-                screenLockSalt = ByteArray(32) { 0x44.toByte() },
-                screenLockHash = ByteArray(32) { 0x55.toByte() },
-                slots = slots
-            )
-            
-            // Serialize initial header to get byte array
-            val initialBytes = serialize(initialHeader)
-            
-            // Create new header with changed screen lock values but same other fields
-            val newScreenLockSalt = ByteArray(32) { 0x66.toByte() }
-            val newScreenLockHash = ByteArray(32) { 0x77.toByte() }
-            
-            val modifiedHeader = initialHeader.copy(
-                screenLockSalt = newScreenLockSalt,
-                screenLockHash = newScreenLockHash
-            )
-            
-            // Serialize modified header
-            val modifiedBytes = serialize(modifiedHeader)
-            
-            // Verify that geomHash (positions 24-55) remains unchanged
-            val initialGeomHash = ByteArray(32)
-            System.arraycopy(initialBytes, 24, initialGeomHash, 0, 32)
-            
-            val modifiedGeomHash = ByteArray(32)
-            System.arraycopy(modifiedBytes, 24, modifiedGeomHash, 0, 32)
-            
-            // This should pass - geomHash should be the same
-            assert(java.util.Arrays.equals(initialGeomHash, modifiedGeomHash))
-            
-            // Verify that CRC (positions 8188-8191) is different due to changed screen lock fields
-            val initialCrc = java.nio.ByteBuffer.wrap(initialBytes, CRC_OFFSET, 4).int
-            val modifiedCrc = java.nio.ByteBuffer.wrap(modifiedBytes, CRC_OFFSET, 4).int
-            
-            // This should pass - CRC should be different because we changed screen lock values
-            assert(initialCrc != modifiedCrc)
-            
-            // Verify that only screen lock fields (2048-2111) were changed
-            val initialScreenLockSalt = ByteArray(32)
-            System.arraycopy(initialBytes, 2048, initialScreenLockSalt, 0, 32)
-            
-            val modifiedScreenLockSalt = ByteArray(32)
-            System.arraycopy(modifiedBytes, 2048, modifiedScreenLockSalt, 0, 32)
-            
-            // This should pass - screen lock salt should be changed
-            assert(java.util.Arrays.equals(newScreenLockSalt, modifiedScreenLockSalt))
-            
-            val initialScreenLockHash = ByteArray(32)
-            System.arraycopy(initialBytes, 2080, initialScreenLockHash, 0, 32)
-            
-            val modifiedScreenLockHash = ByteArray(32)
-            System.arraycopy(modifiedBytes, 2080, modifiedScreenLockHash, 0, 32)
-            
-            // This should pass - screen lock hash should be changed
-            assert(java.util.Arrays.equals(newScreenLockHash, modifiedScreenLockHash))
+            val md = MessageDigest.getInstance("SHA-256")
+            return md.digest(input)
         }
     }
 }
