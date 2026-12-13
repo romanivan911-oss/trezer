@@ -5,3 +5,7 @@ build/
 *.apk
 *.gguf
 night_worker.log
+
+.venv/
+
+.venv/

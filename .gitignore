@@ -7,3 +7,7 @@ build/
 **/build/
 *.apk
 *.gguf
+
+.venv/
+
+.venv/
