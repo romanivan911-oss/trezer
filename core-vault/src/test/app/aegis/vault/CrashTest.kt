@@ -2,6 +2,7 @@ package app.aegis.vault
 
 import app.aegis.vault.test.FailingIO
 import app.aegis.vault.test.VaultTest
+import app.aegis.vault.FileEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.junit.Test
