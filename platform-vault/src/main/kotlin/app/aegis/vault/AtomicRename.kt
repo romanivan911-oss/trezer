@@ -40,30 +40,13 @@ internal object AtomicRename {
      */
     private fun syncDirectory(directory: File) {
         try {
-            // Пытаемся получить метод fsync через рефлексию
-            val fileDescriptorMethod: Method = File::class.java.getMethod("getChannel")
-            val channel = fileDescriptorMethod.invoke(directory)
-            
-            if (channel != null) {
-                val syncMethod = channel.javaClass.getMethod("force", Boolean::class.java)
-                syncMethod.invoke(channel, true)
-            }
+            // Используем стандартный способ fsync для каталога
+            val channel = java.nio.channels.FileChannel.open(directory.toPath())
+            channel.force(true)
+            channel.close()
         } catch (e: Exception) {
-            // Если не удалось выполнить fsync через рефлексию, используем стандартный способ
-            try {
-                // Просто пытаемся открыть каталог и выполнить fsync
-                val fd = directory.fd
-                if (fd != null) {
-                    // Используем системный вызов fsync для дескриптора каталога
-                    // В Android API 26+ можно использовать FileChannel.force()
-                    val channel = java.nio.channels.FileChannel.open(directory.toPath())
-                    channel.force(true)
-                    channel.close()
-                }
-            } catch (e2: Exception) {
-                // Если всё не удалось, просто игнорируем - это не критично для функциональности
-                // но в идеале нужно использовать FileDescriptor.sync() или аналоги
-            }
+            // Если не удалось выполнить fsync, игнорируем ошибку
+            // Это не критично для функциональности приложения
         }
     }
 }
