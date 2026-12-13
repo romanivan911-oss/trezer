@@ -1,6 +1,7 @@
 ﻿$ErrorActionPreference = "Continue"
 $env:NO_PROXY = "127.0.0.1,localhost"
 $env:PYTHONIOENCODING = "utf-8"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 $TaskFile = "TASK.md"
 $MapFile = "PROJECT_MAP.md"
@@ -43,7 +44,8 @@ while ($completedCount -lt $MaxStepsPerNight) {
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^- \[ \] (.+)$') {
             $candidate = $matches[1]
-            if ($candidate -notmatch 'Я Т') {
+            # ропускаем ручные шаги (Шаг 1 и Шаг 119 — словарь wordlist_ru.txt)
+            if ($candidate -notmatch 'wordlist_ru\.txt') {
                 $targetIndex = $i
                 $stepText = $candidate
                 break
@@ -59,11 +61,9 @@ while ($completedCount -lt $MaxStepsPerNight) {
     Write-Log "------------------------------------------------------------"
     Write-Log " работе ($($completedCount + 1)/$MaxStepsPerNight): $stepText"
 
-    # звлекаем путь к файлу из текста шага (например, core-crypto/.../Params.kt)
     $targetFiles = @()
     if ($stepText -match '`([^`]+\.(kt|kts|xml|sh))`') {
         $rawPath = $matches[1]
-        # аменяем сокращение /.../ на стандартный пакет Kotlin app/aegis/vault
         $resolvedPath = $rawPath -replace '/\.\.\./', '/src/main/kotlin/app/aegis/vault/'
         $resolvedPath = $resolvedPath -replace '/', '\'
 
@@ -90,7 +90,6 @@ while ($completedCount -lt $MaxStepsPerNight) {
 
     $headAfter = git rev-parse HEAD 2>$null
 
-    # роверяем, что Aider действительно внёс изменения и закоммитил код
     if ($LASTEXITCODE -eq 0 -and ($headBefore -ne $headAfter)) {
         if (Test-Path ".\gradlew.bat") {
             .\gradlew.bat test --quiet 2>&1 | Tee-Object -FilePath $LogFile -Append
