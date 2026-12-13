@@ -1,8 +1,6 @@
 package app.aegis.vault
 
 import app.aegis.vault.core.crypto.Aead
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 internal object XChaCha20Poly1305 : Aead {
     private const val MAGIC = 0x53474541 // AEGS in little endian
@@ -64,16 +62,21 @@ internal object XChaCha20Poly1305 : Aead {
             throw IllegalArgumentException("Base nonce must be $NONCE_SIZE bytes")
         }
         
-        val buffer = ByteBuffer.allocate(NONCE_SIZE).order(ByteOrder.LITTLE_ENDIAN)
-        buffer.put(baseNonce)
-        buffer.putLong(chunkIndex)
-        
+        val nonceBytes = ByteArray(NONCE_SIZE)
+        baseNonce.copyInto(nonceBytes)
         // Обнуляем первые 4 байта (в XChaCha20Poly1305 они используются для "counter")
-        val nonceBytes = buffer.array()
         nonceBytes[0] = 0
         nonceBytes[1] = 0
         nonceBytes[2] = 0
         nonceBytes[3] = 0
+        
+        // Добавляем индекс чанка в конец nonce
+        val chunkIndexBytes = LongArray(1) { chunkIndex }
+        val buffer = ByteBuffer.allocate(8)
+        buffer.order(ByteOrder.LITTLE_ENDIAN)
+        buffer.putLong(chunkIndex)
+        val indexBytes = buffer.array()
+        indexBytes.copyInto(nonceBytes, 20)
         
         return nonceBytes
     }
