@@ -4,7 +4,6 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import kotlin.math.min
 
 internal class FileChannelIO(
     private val file: File,
