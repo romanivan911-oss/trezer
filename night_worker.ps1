@@ -48,7 +48,8 @@ while ($completedCount -lt $MaxStepsPerNight) {
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^- \[ \] (.+)$') {
             $candidate = $matches[1]
-            if ($candidate -notmatch 'wordlist_ru\.txt' -and $candidate -notmatch 'роверить вручную' -and $candidate -notmatch 'америть') {
+            # ёстко пропускаем Шаг 1, Шаг 119 и любые упоминания wordlist_ru.txt / ручной работы
+            if ($candidate -notmatch '^Шаг (1|119):' -and $candidate -notmatch 'wordlist_ru\.txt' -and $candidate -notmatch 'Я Т') {
                 $targetIndex = $i
                 $stepText = $candidate
                 break
@@ -120,7 +121,6 @@ while ($completedCount -lt $MaxStepsPerNight) {
         Write-Log "СХ [x]: $stepText"
         $completedCount++
     } else {
-        # ткат коммита или пустого файла, отметка [!] в TASK.md
         if ($headBefore -and ($headBefore -ne $headAfter)) {
             git reset --hard $headBefore --quiet
         } elseif ($createdNew -and $targetFiles.Count -gt 0) {
