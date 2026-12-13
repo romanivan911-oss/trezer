@@ -80,8 +80,18 @@ internal class Superblock(
                 return false
             }
             
-            val crc = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).getInt(CRC_OFFSET)
-            val calculatedCrc = Crc32.calculate(bytes, CRC_OFFSET)
+            // Calculate CRC of the superblock without the CRC field itself
+            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            val crc = buffer.getInt(CRC_OFFSET)
+            
+            // Create a copy without the CRC field for calculation
+            val dataWithoutCrc = ByteArray(SUPERBLOCK_SIZE - 4)
+            System.arraycopy(bytes, 0, dataWithoutCrc, 0, CRC_OFFSET)
+            System.arraycopy(bytes, CRC_OFFSET + 4, dataWithoutCrc, CRC_OFFSET, 4)
+            
+            // Calculate CRC of the data without CRC field
+            val calculatedCrc = Crc32.calculate(dataWithoutCrc)
+            
             return crc == calculatedCrc
         }
 
