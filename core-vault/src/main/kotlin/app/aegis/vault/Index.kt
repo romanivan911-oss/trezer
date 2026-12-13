@@ -4,6 +4,17 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 
+internal data class FileEntry(
+    val name: String,
+    val format: Int, // 1=TXT, 2=MD
+    val size: Long,
+    val chunkCount: Int,
+    val chunkIds: List<Int>,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val sha256: ByteArray
+)
+
 internal class Index(
     val fileEntries: List<FileEntry>,
     val bitmap: ByteArray
@@ -176,15 +187,4 @@ internal class Index(
         }
     }
 }
-
-internal data class FileEntry(
-    val name: String,
-    val format: Int, // 1=TXT, 2=MD
-    val size: Long,
-    val chunkCount: Int,
-    val chunkIds: List<Int>,
-    val createdAt: Long,
-    val updatedAt: Long,
-    val sha256: ByteArray
-)
 ```
