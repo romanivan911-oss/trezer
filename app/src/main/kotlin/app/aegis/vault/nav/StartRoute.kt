@@ -10,6 +10,7 @@ import androidx.navigation.NavHostController
 import app.aegis.vault.LockController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 @Composable
 fun StartRoute(
@@ -34,35 +35,39 @@ fun StartRoute(
 
 private suspend fun checkVaultStatus(): Int {
     return withContext(Dispatchers.IO) {
-        // Проверка наличия файла контейнера и валидности заголовка
-        // В реальной реализации здесь будет логика проверки MAGIC = "AEGS"
         try {
-            // Эмуляция проверки: если файл существует и имеет корректный заголовок
-            val vaultExists = checkVaultFileExists()
-            if (vaultExists) {
-                val isValid = validateHeader()
-                if (isValid) {
-                    R.id.unlock
-                } else {
-                    R.id.onboarding
-                }
+            val vaultFile = File("vault.vault") // Путь к файлу контейнера
+            if (!vaultFile.exists()) {
+                return@withContext R.id.onboarding
+            }
+            
+            // Проверяем заголовок файла
+            val isValid = validateHeader(vaultFile)
+            if (isValid) {
+                R.id.unlock
             } else {
                 R.id.onboarding
             }
         } catch (e: Exception) {
-            // При ошибке проверки считаем, что нужно на onboarding
             R.id.onboarding
         }
     }
 }
 
-private fun checkVaultFileExists(): Boolean {
-    // В реальной реализации здесь будет проверка наличия файла контейнера
-    return false
-}
-
-private fun validateHeader(): Boolean {
-    // В реальной реализации здесь будет чтение заголовка и проверка MAGIC = "AEGS"
-    return false
+private fun validateHeader(file: File): Boolean {
+    return try {
+        // Читаем первые 8192 байта заголовка
+        val header = file.readBytes().take(8192)
+        
+        // Проверяем MAGIC "OBRG" (4 байта в начале)
+        if (header.size >= 4) {
+            val magic = String(header.sliceArray(0..3).toByteArray())
+            magic == "OBRG"
+        } else {
+            false
+        }
+    } catch (e: Exception) {
+        false
+    }
 }
 ```
