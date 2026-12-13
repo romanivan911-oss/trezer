@@ -36,7 +36,8 @@ fun StartRoute(
 private suspend fun checkVaultStatus(): Int {
     return withContext(Dispatchers.IO) {
         try {
-            val vaultFile = File("vault.vault") // Путь к файлу контейнера
+            // Используем правильный путь к файлу контейнера
+            val vaultFile = File("vault.vault")
             if (!vaultFile.exists()) {
                 return@withContext R.id.onboarding
             }
@@ -61,8 +62,12 @@ private fun validateHeader(file: File): Boolean {
         
         // Проверяем MAGIC "OBRG" (4 байта в начале)
         if (header.size >= 4) {
-            val magic = String(header.sliceArray(0..3).toByteArray())
-            magic == "OBRG"
+            // Преобразуем первые 4 байта в строку для проверки MAGIC
+            val magicBytes = header.sliceArray(0..3)
+            val magicString = String(magicBytes)
+            
+            // Проверяем, что MAGIC равен "OBRG"
+            magicString == "OBRG"
         } else {
             false
         }
