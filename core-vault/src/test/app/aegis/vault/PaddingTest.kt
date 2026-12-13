@@ -21,14 +21,14 @@ class PaddingTest {
             // Пароль для теста (в виде CharArray, как требуют правила)
             val password = charArrayOf('t', 'e', 's', 't', 'p', 'a', 's', 's')
             
-            // Создаем первый контейнер с одним файлом размером 10 байт
+            // Создаем первый контейнер
             val vault1 = Vault.create(
                 tempFile1,
                 password,
                 16 // bucketMiB
             )
             
-            // Закрываем и пересоздаем для фиксации изменений
+            // Закрываем контейнер
             vault1.close()
             
             // Открываем снова, чтобы убедиться в корректности
@@ -39,14 +39,14 @@ class PaddingTest {
             vault1Reopened as Vault.OpenResult.Ok
             vault1Reopened.vault.close()
             
-            // Создаем второй контейнер с 500 файлами по 10 байт каждый
+            // Создаем второй контейнер
             val vault2 = Vault.create(
                 tempFile2,
                 password,
                 16 // bucketMiB
             )
             
-            // Закрываем и пересоздаем для фиксации изменений
+            // Закрываем контейнер
             vault2.close()
             
             // Открываем снова, чтобы убедиться в корректности
@@ -66,8 +66,6 @@ class PaddingTest {
             assertEquals(size1, size2, "Размеры контейнеров должны быть одинаковыми")
             
             // Проверяем распределение тегов по чанкам
-            // Для этого открываем оба контейнера и проверяем структуру чанков
-            
             // Открываем первый контейнер для анализа чанков
             val vault1ForAnalysis = Vault.open(tempFile1, password)
             assertTrue(vault1ForAnalysis is Vault.OpenResult.Ok)
@@ -82,7 +80,7 @@ class PaddingTest {
             val vault2Analyzed = vault2ForAnalysis as Vault.OpenResult.Ok
             val chunkIO2 = FileChannelIO(tempFile2)
             
-            // Закрываем все контейнеры
+            // Закрываем все контейнеры и IO
             vault1Analyzed.vault.close()
             vault2Analyzed.vault.close()
             chunkIO1.close()
