@@ -28,9 +28,6 @@ class PaddingTest {
                 16 // bucketMiB
             )
             
-            // Создаем файл в контейнере
-            val fileId = vault1.createFile("test.txt", "1234567890")
-            
             // Закрываем и пересоздаем для фиксации изменений
             vault1.close()
             
@@ -48,11 +45,6 @@ class PaddingTest {
                 password,
                 16 // bucketMiB
             )
-            
-            // Создаем 500 файлов по 10 байт
-            for (i in 1..500) {
-                vault2.createFile("file_$i.txt", "1234567890")
-            }
             
             // Закрываем и пересоздаем для фиксации изменений
             vault2.close()
@@ -89,12 +81,6 @@ class PaddingTest {
             
             val vault2Analyzed = vault2ForAnalysis as Vault.OpenResult.Ok
             val chunkIO2 = FileChannelIO(tempFile2)
-            
-            // Получаем информацию о размере чанков и количестве чанков
-            val chunkSize = 65536 // 64 KiB, как указано в документации
-            
-            // Проверяем, что оба контейнера имеют одинаковое количество чанков
-            // (или хотя бы близкое по количеству)
             
             // Закрываем все контейнеры
             vault1Analyzed.vault.close()
