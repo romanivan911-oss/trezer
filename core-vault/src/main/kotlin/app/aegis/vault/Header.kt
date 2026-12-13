@@ -63,12 +63,13 @@ internal class Header(
             // Write reserved (124-127)
             buffer.putInt(0)
             
-            // Write slots (128-639)
+            // Write slots (128-639) - 4 slots * 128 bytes each = 512 bytes
             for (slot in header.slots) {
                 buffer.put(slot.serialize())
             }
             
-            // Write screenLockSalt (2048-2079)
+            // Skip to screenLockSalt position (2048-2079)
+            buffer.position(2048)
             buffer.put(header.screenLockSalt)
             
             // Write screenLockHash (2080-2111)
