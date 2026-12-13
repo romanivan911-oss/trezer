@@ -4,6 +4,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.min
 
+internal sealed class AllocResult {
+    data class Free(val index: Int) : AllocResult()
+    object OutOfSpace : AllocResult()
+}
+
 internal class Allocator(
     private val chunkCount: Int,
     private val randomSource: RandomSource,
@@ -14,31 +19,32 @@ internal class Allocator(
         private const val BITMAP_SIZE = 512 // 4096 bits for 512 bytes of bitmap
     }
 
-    fun alloc(): Int? {
+    fun alloc(): AllocResult {
+        // Find all free indices
         val freeIndices = mutableListOf<Int>()
         
-        // Find all free indices
         for (i in 0 until chunkCount) {
             if (!isSet(i)) {
                 freeIndices.add(i)
             }
         }
         
-        // If no free chunks, return null
+        // If no free chunks, return OutOfSpace
         if (freeIndices.isEmpty()) {
-            return null
+            return AllocResult.OutOfSpace
         }
 
         // Select random index from free indices
-        val randomIndex = randomSource.bytes(4).asInt()
-        val selected = abs(randomIndex) % freeIndices.size
+        val randomBytes = randomSource.bytes(4)
+        val randomIndex = ByteBuffer.wrap(randomBytes).order(ByteOrder.LITTLE_ENDIAN).int
+        val selected = kotlin.math.abs(randomIndex) % freeIndices.size
         
         val chunkIndex = freeIndices[selected]
         
         // Mark as allocated
         set(chunkIndex)
         
-        return chunkIndex
+        return AllocResult.Free(chunkIndex)
     }
 
     fun free(i: Int) {
@@ -81,21 +87,6 @@ internal class Allocator(
         val bitIndex = index % 8
         bitmap[byteIndex] = (bitmap[byteIndex].toInt() and (0.inv() xor (1 shl bitIndex))).toByte()
     }
-    
-    // Helper function to convert bytes to int
-    private fun ByteArray.asInt(): Int {
-        if (this.size < 4) {
-            throw IllegalArgumentException("ByteArray must be at least 4 bytes")
-        }
-        
-        val buffer = ByteBuffer.wrap(this).order(ByteOrder.LITTLE_ENDIAN)
-        return buffer.getInt()
-    }
-    
-    // Helper function to get absolute value of an int
-    private fun abs(value: Int): Int {
-        return if (value < 0) -value else value
-    }
 }
 
 // Test function to verify that allocations are not sequential
@@ -125,9 +116,9 @@ internal fun testAllocatorNonSequential(): Boolean {
     // Allocate 1000 chunks and collect indices
     val indices = mutableListOf<Int>()
     repeat(1000) {
-        val index = allocator.alloc()
-        if (index != null) {
-            indices.add(index)
+        val result = allocator.alloc()
+        if (result is AllocResult.Free) {
+            indices.add(result.index)
         }
     }
     
