@@ -19,6 +19,10 @@ function Write-Log($msg) {
     Add-Content -Path $LogFile -Value $line -Encoding UTF8
 }
 
+if (-not (Test-Path ".\gradlew.bat") -and (Get-Command gradle -ErrorAction SilentlyContinue)) {
+    gradle wrapper --quiet
+}
+
 $ApiBase = ""
 foreach ($p in @(8080, 8081, 8082, 8000, 5000, 11434)) {
     $tcp = Test-NetConnection -ComputerName 127.0.0.1 -Port $p -WarningAction SilentlyContinue
@@ -30,12 +34,11 @@ foreach ($p in @(8080, 8081, 8082, 8000, 5000, 11434)) {
 }
 
 if (-not $ApiBase) {
-    Write-Log "Ш: Сервер модели не запущен на 127.0.0.1!"
+    Write-Log "Ш: Сервер модели не запущен!"
     exit 1
 }
 
 $completedCount = 0
-$skippedSteps = @{}
 
 while ($completedCount -lt $MaxStepsPerNight) {
     $lines = Get-Content -Path $TaskFile -Encoding UTF8
@@ -45,8 +48,7 @@ while ($completedCount -lt $MaxStepsPerNight) {
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^- \[ \] (.+)$') {
             $candidate = $matches[1]
-            # ропускаем ручные шаги (словарь, ручные проверки, замеры на телефоне)
-            if ($candidate -notmatch 'wordlist_ru\.txt' -and $candidate -notmatch 'роверить вручную' -and $candidate -notmatch 'америть' -and -not $skippedSteps.ContainsKey($i)) {
+            if ($candidate -notmatch 'wordlist_ru\.txt' -and $candidate -notmatch 'роверить вручную' -and $candidate -notmatch 'америть') {
                 $targetIndex = $i
                 $stepText = $candidate
                 break
@@ -80,47 +82,56 @@ while ($completedCount -lt $MaxStepsPerNight) {
             }
             New-Item -ItemType File -Force -Path $resolvedPath | Out-Null
             $createdNew = $true
-            Write-Log "Создан заготовочный файл: $resolvedPath"
         }
         $targetFiles += $resolvedPath
     }
 
     $headBefore = git rev-parse HEAD 2>$null
 
-    $prompt = "ыполни задачу: $stepText . пирайся на архитектуру из $MapFile и правила из $CheatsheetFile (MAGIC = AEGS, никакого String для паролей, никакого INTERNET, никакого flush). ыведи полный компилируемый код файла целиком без TODO. ля FixedRandom(seed) в тестах используй java.util.Random(seed), а для Csprng — java.security.SecureRandom()."
+    $prompt = "ыполни задачу: $stepText . пирайся на архитектуру из $MapFile и правила из $CheatsheetFile (MAGIC = AEGS, никакого String для паролей, никакого INTERNET, никакого flush). ыведи полный компилируемый код файла целиком без TODO."
 
     $readArgs = @()
     if (Test-Path $CheatsheetFile) { $readArgs += @("--read", $CheatsheetFile) }
     if (Test-Path $MapFile)        { $readArgs += @("--read", $MapFile) }
 
-    # спользуем --edit-format whole для 100% надёжной записи файлов локальной моделью
     & $AiderCmd @targetFiles --openai-api-base $ApiBase --openai-api-key "local" --model "openai/Qwen3-Coder-30B-A3B" --edit-format whole --no-pretty --no-show-model-warnings --no-show-release-notes @readArgs --yes-always --message $prompt 2>&1 | Tee-Object -FilePath $LogFile -Append
 
     $headAfter = git rev-parse HEAD 2>$null
+    $passed = $false
 
     if ($LASTEXITCODE -eq 0 -and ($headBefore -ne $headAfter)) {
+        $passed = $true
+
+        # роверка 1: Сборка и тесты Gradle
         if (Test-Path ".\gradlew.bat") {
-            .\gradlew.bat test --quiet 2>&1 | Tee-Object -FilePath $LogFile -Append
-            if ($LASTEXITCODE -ne 0) {
-                Write-Log "Ш ТСТ на шаге: $stepText. ткат и пропуск шага..."
-                git reset --hard HEAD~1 --quiet
-                $skippedSteps[$targetIndex] = $true
-                continue
-            }
+            .\gradlew.bat test --console=plain --quiet 2>&1 | Tee-Object -FilePath $LogFile -Append
+            if ($LASTEXITCODE -ne 0) { $passed = $false }
         }
-        $lines[$targetIndex] = $lines[$targetIndex] -replace '^- \[ \]', '- [x]'
-        [System.IO.File]::WriteAllText("C:\safe\$TaskFile", ($lines -join "`r`n"), (New-Object System.Text.UTF8Encoding $true))
-        Write-Log "СХ (код записан и закоммичен): $stepText"
-        $completedCount++
-    } else {
-        Write-Log "С (модель не применила изменения): $stepText"
-        if ($createdNew -and $targetFiles.Count -gt 0) {
-            Remove-Item -Path $targetFiles[0] -Force -ErrorAction SilentlyContinue
+
+        # роверка 2: рхитектурный скрипт check.sh
+        if ($passed -and (Test-Path ".\scripts\check.sh") -and (Get-Command bash -ErrorAction SilentlyContinue)) {
+            bash ./scripts/check.sh 2>&1 | Tee-Object -FilePath $LogFile -Append
+            if ($LASTEXITCODE -ne 0) { $passed = $false }
         }
-        $skippedSteps[$targetIndex] = $true
     }
 
+    if ($passed) {
+        $lines[$targetIndex] = $lines[$targetIndex] -replace '^- \[ \]', '- [x]'
+        Write-Log "СХ [x]: $stepText"
+        $completedCount++
+    } else {
+        # ткат коммита или пустого файла, отметка [!] в TASK.md
+        if ($headBefore -and ($headBefore -ne $headAfter)) {
+            git reset --hard $headBefore --quiet
+        } elseif ($createdNew -and $targetFiles.Count -gt 0) {
+            Remove-Item -Path $targetFiles[0] -Force -ErrorAction SilentlyContinue
+        }
+        $lines[$targetIndex] = $lines[$targetIndex] -replace '^- \[ \]', '- [!]'
+        Write-Log " [!]: $stepText"
+    }
+
+    [System.IO.File]::WriteAllText("C:\safe\$TaskFile", ($lines -join "`r`n"), (New-Object System.Text.UTF8Encoding $true))
     Start-Sleep -Seconds $PauseSeconds
 }
 
-Write-Log "очная смена «джис» завершена. ыполнено шагов: $completedCount."
+Write-Log "очная смена «джис» завершена. спешно: $completedCount."
