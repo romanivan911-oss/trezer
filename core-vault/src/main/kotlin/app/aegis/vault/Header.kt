@@ -78,7 +78,9 @@ internal class Header(
             buffer.put(header.screenLockHash)
             
             // Calculate and write CRC32 at the end (8188-8191)
-            val crc = Crc32.calculate(buffer.array().copyOfRange(0, CRC_OFFSET))
+            // CRC includes all bytes except the CRC field itself
+            val crcBytes = buffer.array().copyOfRange(0, CRC_OFFSET)
+            val crc = Crc32.calculate(crcBytes)
             buffer.putInt(CRC_OFFSET, crc)
             
             return buffer.array()
@@ -160,7 +162,7 @@ internal class Header(
             val screenLockHash = ByteArray(32)
             buffer.get(screenLockHash)
             
-            // Calculate CRC32 of header[0..8188)
+            // Calculate CRC32 of header[0..8188) - this excludes the CRC field itself
             val crcBytes = bytes.copyOfRange(0, CRC_OFFSET)
             val calculatedCrc = Crc32.calculate(crcBytes)
             
