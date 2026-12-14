@@ -73,10 +73,17 @@ private fun AegisRootScaffold(
             val generatedPhrase = remember { Mnemonic.generate(Csprng()) }
             OnboardingScreen(
                 primaryPhrase = generatedPhrase,
-                onCreateContainer = { _, onProgress ->
-                    onProgress(25)
-                    Vault.create(vaultFile, ByteArray(0), Csprng())
-                    onProgress(100)
+                onCreateContainer = { primaryWords, onProgress ->
+                    val joined = Mnemonic.joinWords(primaryWords)
+                    try {
+                        FileChannelIO(vaultFile.toPath()).use { initIo ->
+                            VaultInitializer.initialize(
+                                io = initIo, primaryPass = joined, kdf = Argon2id(),
+                                aead = XChaCha20Poly1305(), random = Csprng(), bucketMiB = 16,
+                                onProgress = onProgress
+                            )
+                        }
+                    } finally { joined.fill('\u0000') }
                 },
                 onExitApp = onExitApp,
                 onCompleted = { route = StartRoute.Unlock }
