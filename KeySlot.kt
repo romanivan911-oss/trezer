@@ -97,6 +97,39 @@ internal data class KeySlot(
             return result
         }
         
+        fun wrapAad(index: Long, geomHash: ByteArray, method: UByte, m: UInt, t: UInt, p: UInt): ByteArray {
+            // Создаем AAD в формате:
+            // magic (4 байта) + version (4 байта) + index (1 байт) + m (4 байта) + t (4 байта) + p (4 байта) + geomHash (32 байта)
+            
+            val magic = Constants.MAGIC.toByteArray(Charsets.US_ASCII)
+            val version = Constants.VERSION
+            
+            val result = ByteArray(magic.size + 4 + 1 + 4 + 4 + 4 + geomHash.size)
+            
+            // Записываем MAGIC
+            System.arraycopy(magic, 0, result, 0, magic.size)
+            
+            // Записываем version
+            result.putInt(4, version)
+            
+            // Записываем index (как UByte)
+            result[8] = index.toByte()
+            
+            // Записываем m
+            result.putInt(9, m.toInt())
+            
+            // Записываем t
+            result.putInt(13, t.toInt())
+            
+            // Записываем p
+            result.putInt(17, p.toInt())
+            
+            // Записываем geomHash
+            System.arraycopy(geomHash, 0, result, 21, geomHash.size)
+            
+            return result
+        }
+        
         fun calculateSlotHash(slot: KeySlot): ByteArray {
             val bytes = toBytes(slot)
             val prefix = bytes.copyOfRange(0, 4)
@@ -106,49 +139,16 @@ internal data class KeySlot(
             
             return MessageDigest.getInstance("SHA-256").digest(combined)
         }
+        
+        private fun ByteArray.putInt(index: Int, value: Int) {
+            this[index] = (value and 0xff).toByte()
+            this[index + 1] = (value shr 8 and 0xff).toByte()
+            this[index + 2] = (value shr 16 and 0xff).toByte()
+            this[index + 3] = (value shr 24 and 0xff).toByte()
+        }
     }
     
     fun toBytes(): ByteArray {
         return KeySlot.toBytes(this)
     }
-}
-
-// Расширение для ByteArray чтобы получить Int из байтов
-private fun ByteArray.getInt(index: Int): Int {
-    return (this[index].toInt() and 0xff) or
-           ((this[index + 1].toInt() and 0xff) shl 8) or
-           ((this[index + 2].toInt() and 0xff) shl 16) or
-           ((this[index + 3].toInt() and 0xff) shl 24)
-}
-
-// Расширение для ByteArray чтобы записать Int в байты
-private fun ByteArray.putInt(index: Int, value: Int) {
-    this[index] = (value and 0xff).toByte()
-    this[index + 1] = (value shr 8 and 0xff).toByte()
-    this[index + 2] = (value shr 16 and 0xff).toByte()
-    this[index + 3] = (value shr 24 and 0xff).toByte()
-}
-
-// Расширение для ByteArray чтобы получить Long из байтов
-private fun ByteArray.getLong(index: Int): Long {
-    return (this[index].toLong() and 0xff) or
-           ((this[index + 1].toLong() and 0xff) shl 8) or
-           ((this[index + 2].toLong() and 0xff) shl 16) or
-           ((this[index + 3].toLong() and 0xff) shl 24) or
-           ((this[index + 4].toLong() and 0xff) shl 32) or
-           ((this[index + 5].toLong() and 0xff) shl 40) or
-           ((this[index + 6].toLong() and 0xff) shl 48) or
-           ((this[index + 7].toLong() and 0xff) shl 56)
-}
-
-// Расширение для ByteArray чтобы записать Long в байты
-private fun ByteArray.putLong(index: Int, value: Long) {
-    this[index] = (value and 0xff).toByte()
-    this[index + 1] = (value shr 8 and 0xff).toByte()
-    this[index + 2] = (value shr 16 and 0xff).toByte()
-    this[index + 3] = (value shr 24 and 0xff).toByte()
-    this[index + 4] = (value shr 32 and 0xff).toByte()
-    this[index + 5] = (value shr 40 and 0xff).toByte()
-    this[index + 6] = (value shr 48 and 0xff).toByte()
-    this[index + 7] = (value shr 56 and 0xff).toByte()
 }
