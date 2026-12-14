@@ -5,7 +5,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.Paths
-import kotlin.math.max
 
 internal object Vault {
     fun create(
@@ -81,15 +80,30 @@ internal object Vault {
         return result
     }
     
-    /**
-     * Увеличивает размер хранилища.
-     * Переносит чанки как есть (без расшифровки).
-     * Создает новый заголовок с тем же geomHash.
-     * Использует fsync и atomicRename.
-     */
-    fun grow(file: File, newBucketMiB: Int) {
-        // Читаем существующий заголовок
+    fun open(file: File): VaultHandle {
         val headerBytes = Files.readAllBytes(Paths.get(file.absolutePath))
+        val header = Header.fromBytes(headerBytes)
+        val io = FileChunkIO(file)
+        return VaultHandle(file, header, io)
+    }
+    
+    fun commit(handle: VaultHandle) {
+        // Реализация коммита транзакции
+        handle.io.fsync()
+    }
+    
+    fun close(handle: VaultHandle) {
+        // Закрытие хранилища
+        // В данном случае ничего не делаем, так как FileChunkIO не требует явного закрытия
+    }
+    
+    fun changePassphrase(handle: VaultHandle, oldPassword: ByteArray, newPassword: ByteArray) {
+        TODO("Not yet implemented")
+    }
+    
+    fun grow(handle: VaultHandle, newBucketMiB: Int) {
+        // Читаем существующий заголовок
+        val headerBytes = Files.readAllBytes(Paths.get(handle.file.absolutePath))
         val existingHeader = Header.fromBytes(headerBytes)
         
         // Вычисляем текущий размер хранилища в MiB
@@ -101,7 +115,7 @@ internal object Vault {
         }
         
         // Создаем временный файл для нового хранилища
-        val tempFile = File(file.absolutePath + ".tmp")
+        val tempFile = File(handle.file.absolutePath + ".tmp")
         
         try {
             // Создаем новый заголовок с увеличенным размером
@@ -125,7 +139,7 @@ internal object Vault {
                 fos.write(padding)
                 
                 // Копируем чанки из старого файла в новый файл
-                val oldFileSize = file.length()
+                val oldFileSize = handle.file.length()
                 val newFileSize = (newBucketMiB * 1024 * 1024).toLong()
                 
                 // Читаем и копируем данные чанков
@@ -137,7 +151,7 @@ internal object Vault {
                 
                 // Копируем данные из старого файла в новый файл
                 val buffer = ByteArray(8192)
-                val oldFileInputStream = java.io.FileInputStream(file)
+                val oldFileInputStream = java.io.FileInputStream(handle.file)
                 val newFileOutputStream = FileOutputStream(tempFile, true) // append mode
                 
                 try {
@@ -170,7 +184,7 @@ internal object Vault {
             tempFileChannel.close()
             
             // Выполняем atomic rename: заменяем старый файл новым
-            if (!tempFile.renameTo(file)) {
+            if (!tempFile.renameTo(handle.file)) {
                 throw RuntimeException("Не удалось выполнить atomic rename")
             }
         } catch (e: Exception) {
@@ -182,3 +196,9 @@ internal object Vault {
         }
     }
 }
+
+internal class VaultHandle(
+    val file: File,
+    val header: Header,
+    val io: ChunkIO
+)
