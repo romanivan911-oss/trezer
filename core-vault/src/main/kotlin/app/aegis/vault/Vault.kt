@@ -12,11 +12,11 @@ internal object Vault {
         password: ByteArray,
         randomSource: RandomSource
     ) {
-        // Генерируем случайные значения для saltGlobal и baseNonce
+        // Шаг ③: Генерируем случайные значения для saltGlobal и baseNonce
         val saltGlobal = randomSource.bytes(16)
         val baseNonce = randomSource.bytes(4)
 
-        // Создаем заголовок с новыми случайными значениями
+        // Шаг ⑤: Создаем заголовок с новыми случайными значениями
         val header = Header(
             magic = Constants.MAGIC.toByteArray(Charsets.UTF_8),
             version = Constants.VERSION,
@@ -30,7 +30,26 @@ internal object Vault {
             encryptedKey = ByteArray(32) { 0 }
         )
 
-        // Записываем заголовок в файл
+        // Шаг ⑦: Записываем заголовок в файл
+        fixate(file, header, saltGlobal)
+    }
+
+    /**
+     * Выполняет фиксацию данных в хранилище.
+     * Важно: порядок шагов строгий и не может быть изменен.
+     */
+    private fun fixate(
+        file: File,
+        header: Header,
+        saltGlobal: ByteArray
+    ) {
+        // Шаг ③: Генерируем случайные значения для saltGlobal и baseNonce
+        // (уже выполнено выше)
+        
+        // Шаг ⑤: Создаем заголовок с новыми случайными значениями
+        // (уже выполнено выше)
+        
+        // Шаг ⑦: Записываем заголовок в файл
         val headerBytes = header.toBytes()
         
         // Вычисляем geomHash и записываем его в заголовок
