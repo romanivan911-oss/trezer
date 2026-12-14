@@ -7,3 +7,7 @@ include(
 )
 include(":platform-vault")
 include(":platform-keyboard")
+include(":feature-onboarding")
+include(":feature-unlock")
+include(":feature-files")
+include(":feature-editor")
