@@ -2,82 +2,28 @@ package app.aegis.vault
 
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.Paths
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.zip.CRC32
 
 object Vault {
-    fun create(
-        file: File,
-        password: ByteArray,
-        randomSource: RandomSource
-    ) {
-        // Шаг ③: Генерируем случайные значения для saltGlobal и baseNonce
-        val saltGlobal = randomSource.bytes(16)
-        val baseNonce = randomSource.bytes(4)
+    private const val INDEX_CHUNKS = 2
+    private const val PLAIN_PER_CHUNK = Constants.CHUNK - 16
 
-        // Шаг ⑤: Создаем заголовок с новыми случайными значениями
-        val header = Header(
-            magic = Constants.MAGIC.toByteArray(Charsets.UTF_8),
-            version = Constants.VERSION,
-            geomHash = ByteArray(32) { 0 },
-            salt = saltGlobal,
-            argon2Params = Argon2Params(
-                mKib = 1024, // Пример значения
-                t = 2,        // Пример значения
-                p = 1         // Пример значения
-            ),
-            encryptedKey = ByteArray(32) { 0 }
-        )
-
-        // Шаг ⑦: Записываем заголовок в файл
-        fixate(file, header, saltGlobal)
-    }
-
-    /**
-     * Выполняет фиксацию данных в хранилище.
-     * Важно: порядок шагов строгий и не может быть изменен.
-     */
-    private fun fixate(
-        file: File,
-        header: Header,
-        saltGlobal: ByteArray
-    ) {
-        // Шаг ③: Генерируем случайные значения для saltGlobal и baseNonce
-        // (уже выполнено выше)
-        
-        // Шаг ⑤: Создаем заголовок с новыми случайными значениями
-        // (уже выполнено выше)
-        
-        // Шаг ⑦: Записываем заголовок в файл
-        val headerBytes = header.toBytes()
-        
-        // Вычисляем geomHash и записываем его в заголовок
-        val geomHash = Header.calculateGeomHash(headerBytes)
-        val updatedHeaderBytes = updateGeomHashInBytes(headerBytes, geomHash)
-        
-        // Создаем файл или перезаписываем существующий
-        if (file.exists()) {
-            file.delete()
-        }
-        
+    fun create(file: File, password: ByteArray, randomSource: RandomSource) {
+        val raw = Header(
+            Constants.MAGIC.toByteArray(Charsets.UTF_8), Constants.VERSION,
+            ByteArray(32), randomSource.bytes(16), Argon2Params(65_536, 3, 4), ByteArray(32)
+        ).toBytes()
+        System.arraycopy(randomSource.bytes(24), 0, raw, 88, 24)
+        System.arraycopy(Header.calculateGeomHash(raw), 0, raw, 24, 32)
+        writeHeaderCrc(raw)
+        if (file.exists()) file.delete()
         FileOutputStream(file).use { fos ->
-            fos.write(updatedHeaderBytes)
-            
-            // Заполняем оставшуюся часть файла нулями до размера HEADER
-            val padding = ByteArray(Constants.HEADER - updatedHeaderBytes.size)
-            fos.write(padding)
+            fos.write(raw)
+            fos.write(ByteArray(Constants.CHUNK - raw.size))
+            fos.fd.sync()
         }
-    }
-
-    private fun updateGeomHashInBytes(headerBytes: ByteArray, geomHash: ByteArray): ByteArray {
-        // Создаем копию массива байтов
-        val result = headerBytes.copyOf()
-        
-        // Записываем geomHash в позицию 24-56 (32 байта)
-        System.arraycopy(geomHash, 0, result, 24, 32)
-        
-        return result
     }
 
     sealed interface OpenResult {
@@ -86,215 +32,199 @@ object Vault {
         object Corrupt : OpenResult
     }
 
-    fun open(
-        pass: CharArray,
-        io: ChunkIO,
-        kdf: Argon2,
-        aead: Aead,
-        expectedSeq: Long = 0L
-    ): OpenResult {
-        val headerBytes = ByteArray(Constants.HEADER)
-        for (i in 0 until Constants.HEADER / Constants.CHUNK) {
-            System.arraycopy(io.readChunk(i), 0, headerBytes, i * Constants.CHUNK, Constants.CHUNK)
-        }
-
-        val crc = CRC32()
-        crc.update(headerBytes, 0, Constants.CRC_AT)
-        if (crc.value != headerBytes.readIntBe(Constants.CRC_AT).toLong()) {
-            return OpenResult.Corrupt
-        }
-
-        val header = Header.fromBytes(headerBytes)
-
-        if (String(header.magic) != Constants.MAGIC) {
-            return OpenResult.Corrupt
-        }
+    fun open(pass: CharArray, io: ChunkIO, kdf: Argon2, aead: Aead, random: RandomSource = Csprng(), expectedSeq: Long = 0L): OpenResult {
+        val c0 = io.readChunk(0)
+        if (c0.size < Constants.HEADER) return OpenResult.Corrupt
+        val hb = c0.copyOfRange(0, Constants.HEADER)
+        if (!verifyHeaderCrc(hb)) return OpenResult.Corrupt
+        val header = runCatching { Header.fromBytes(hb) }.getOrNull() ?: return OpenResult.Corrupt
+        if (String(header.magic, Charsets.UTF_8) != Constants.MAGIC || header.version != Constants.VERSION) return OpenResult.Corrupt
 
         val dek = ByteArray(32)
         var foundSlot: Int? = null
-
-        for (i in 0 until Constants.SLOT_COUNT) {
-            // Имитация KeySlot.read(io, i)
-            val slotBytes = io.readChunk(i * Constants.CHUNK)
-            if (slotBytes.isEmpty()) continue
-            
-            // Простая имитация чтения слота
-            val slot = KeySlotStub(slotBytes)
-            
-            val kek = kdf.derive(pass, header.salt, header.argon2Params)
-            val unwrapped = slot.tryUnwrap(kek)
-
-            if (unwrapped != null) {
-                System.arraycopy(unwrapped, 0, dek, 0, 32)
-                foundSlot = i
-                break
+        val kek = kdf.derive(pass, header.salt, header.argon2Params)
+        try {
+            for (i in 0 until Constants.SLOT_COUNT) {
+                val off = 128 + i * Constants.SLOT_SIZE
+                val u = tryUnwrapSlot(hb.copyOfRange(off, off + Constants.SLOT_SIZE), kek, aead, header.geomHash, i)
+                if (u != null && foundSlot == null) { System.arraycopy(u, 0, dek, 0, 32); foundSlot = i }
+                u?.fill(0)
             }
+        } finally { kek.fill(0) }
+        if (foundSlot == null) { dek.fill(0); return OpenResult.NoLayer }
+
+        val sbA = hb.copyOfRange(Constants.SB_A_AT, Constants.SB_A_AT + Constants.SB_SIZE)
+        val sbB = hb.copyOfRange(Constants.SB_B_AT, Constants.SB_B_AT + Constants.SB_SIZE)
+        val validSb = Superblock.pickLatest(sbA, sbB) ?: run { dek.fill(0); return OpenResult.Corrupt }
+        val activeIsA = Superblock.fromBytesOrNull(sbA)?.seq == validSb.seq
+
+        val idxStart = validSb.indexAt
+        val idxCount = validSb.indexLen.coerceAtLeast(1)
+        val totalChunks = (io.size() / Constants.CHUNK).toInt()
+        if (idxStart < 1 || idxStart + idxCount > totalChunks) { dek.fill(0); return OpenResult.Corrupt }
+
+        val baseNonce = hb.copyOfRange(88, 112)
+        val plainBuf = ByteArray(idxCount * PLAIN_PER_CHUNK)
+        var pos = 0
+        for (k in 0 until idxCount) {
+            val ci = idxStart + k
+            val opened = aead.openOrNull(dek, deriveChunkNonce(baseNonce, ci.toLong()), io.readChunk(ci), Nonce.chunkAad(header.geomHash, ci.toLong()))
+                ?: run { dek.fill(0); return OpenResult.Corrupt }
+            val len = minOf(opened.size, plainBuf.size - pos)
+            System.arraycopy(opened, 0, plainBuf, pos, len)
+            pos += len
+            opened.fill(0)
         }
+        if (pos < 4) { dek.fill(0); return OpenResult.Corrupt }
+        val payloadLen = ByteBuffer.wrap(plainBuf, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int
+        if (payloadLen < 0 || payloadLen > pos - 4) { dek.fill(0); return OpenResult.Corrupt }
 
-        if (foundSlot == null) {
-            dek.fill(0)
-            return OpenResult.NoLayer
-        }
+        val encoded = plainBuf.copyOfRange(4, 4 + payloadLen)
+        if (!Sha256Digest().sha256(encoded).contentEquals(validSb.bitmapHash)) { dek.fill(0); return OpenResult.Corrupt }
+        val idx = IndexCodec.decodeOrNull(encoded) ?: run { dek.fill(0); return OpenResult.Corrupt }
 
-        val sbA = io.readChunk(Constants.SB_A_AT)
-        val sbB = io.readChunk(Constants.SB_B_AT)
-
-        // Имитация Superblock.pickValid(sbA, sbB)
-        val validSb = pickValidSuperblock(sbA, sbB)
-        if (validSb == null) {
-            dek.fill(0)
-            return OpenResult.Corrupt
-        }
-
-        val indexAt = validSb.indexAt.toLong()
-        val indexBytes = io.readChunk(indexAt.toInt())
-        val bitmapHash = validSb.bitmapHash
-
-        val nonce = deriveChunkNonce(header.salt, indexAt)
-
-        val aad = Nonce.chunkAad(header.geomHash, indexAt)
-
-        if (!aead.verify(dek, nonce, indexBytes, aad)) {
-            dek.fill(0)
-            return OpenResult.Corrupt
-        }
-
-        val decryptedIndex = aead.openOrNull(dek, nonce, indexBytes, aad) ?: return OpenResult.Corrupt
-
-        // Проверяем bitmapHash
-        val actualBitmapHash = Sha256Digest().sha256(decryptedIndex)
-        if (!actualBitmapHash.contentEquals(bitmapHash)) {
-            dek.fill(0)
-            return OpenResult.Corrupt
-        }
-
-        val session = VaultSession(
-            io,
-            header,
-            dek,
-            validSb.seq + 1,
-            validSb.indexAt.toLong(),
-            validSb.bitmapHash
-        )
-
-        return OpenResult.Ok(session, validSb.seq, stale = (validSb.seq < expectedSeq))
+        val idxChunks = (idxStart until idxStart + idxCount).toList()
+        val session = VaultSession(io, hb, header.geomHash, baseNonce, dek, aead, random, Allocator(io.size(), idx.usedChunks + idxChunks), idx, idxChunks, validSb.seq, activeIsA)
+        return OpenResult.Ok(session, validSb.seq, stale = validSb.seq < expectedSeq)
     }
 
-    // Имитация KeySlot.read(io, i)
-    private data class KeySlotStub(val bytes: ByteArray) {
-        fun tryUnwrap(kek: ByteArray): ByteArray? {
-            // Простая имитация
-            return if (bytes.isNotEmpty()) kek else null
-        }
+    internal fun tryUnwrapSlot(slot: ByteArray, kek: ByteArray, aead: Aead, geomHash: ByteArray, idx: Int): ByteArray? {
+        if (slot.size != Constants.SLOT_SIZE || (slot[0].toInt() and 0xFF) == 0) return null
+        val aad = ByteBuffer.allocate(51).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put(Constants.MAGIC.toByteArray(Charsets.UTF_8)); putShort(Constants.VERSION.toShort()); put(idx.toByte()); put(slot, 36, 12); put(geomHash)
+        }.array()
+        return aead.openOrNull(kek, slot.copyOfRange(48, 72), slot.copyOfRange(72, 120), aad)
     }
 
-    // Имитация Superblock.pickValid(sbA, sbB)
-    private data class SuperblockStub(
-        val seq: Long,
-        val indexAt: Int,
-        val nonce: ByteArray,
-        val bitmapHash: ByteArray
-    )
-
-    private fun pickValidSuperblock(sbA: ByteArray, sbB: ByteArray): SuperblockStub? {
-        // Простая имитация выбора валидного суперблока
-        if (sbA.isNotEmpty()) return SuperblockStub(0L, 1, byteArrayOf(), byteArrayOf())
-        if (sbB.isNotEmpty()) return SuperblockStub(0L, 2, byteArrayOf(), byteArrayOf())
-        return null
+    internal fun deriveChunkNonce(base: ByteArray, counter: Long): ByteArray = base.copyOf().also { res ->
+        for (i in 0..7) res[res.size - 8 + i] = (res[res.size - 8 + i].toInt() xor ((counter ushr ((7 - i) * 8)) and 0xFFL).toInt()).toByte()
     }
 
-    // Имитация Nonce.chunkAad
-    private fun deriveChunkNonce(baseNonce: ByteArray, counter: Long): ByteArray {
-        val result = baseNonce.copyOf()
-        
-        // XOR counter в последние 8 байт (big-endian)
-        val counterBytes = longToByteArray(counter)
-        for (i in 0 until 8) {
-            result[baseNonce.size - 8 + i] = (result[baseNonce.size - 8 + i].toInt() xor counterBytes[i].toInt()).toByte()
-        }
-        
-        return result
+    internal fun writeHeaderCrc(hb: ByteArray) {
+        val v = CRC32().apply { update(hb, 0, Constants.CRC_AT) }.value.toInt()
+        for (i in 0..3) hb[Constants.CRC_AT + i] = ((v shr (i * 8)) and 0xFF).toByte()
     }
 
-    private fun longToByteArray(value: Long): ByteArray {
-        val bytes = ByteArray(8)
-        for (i in 0 until 8) {
-            bytes[i] = ((value shr (56 - i * 8)) and 0xFF).toByte()
-        }
-        return bytes
+    internal fun verifyHeaderCrc(hb: ByteArray): Boolean {
+        if (hb.size < Constants.HEADER) return false
+        val v = CRC32().apply { update(hb, 0, Constants.CRC_AT) }.value.toInt()
+        var exp = 0
+        for (i in 0..3) exp = exp or ((hb[Constants.CRC_AT + i].toInt() and 0xFF) shl (i * 8))
+        return v == exp
     }
 }
 
 class VaultSession(
-    private val io: ChunkIO,
-    private val header: Header,
-    private val dek: ByteArray,
-    var seq: Long,
-    private val indexAt: Long,
-    private val bitmapHash: ByteArray
+    private val io: ChunkIO, private val hb: ByteArray, private val geomHash: ByteArray, private val baseNonce: ByteArray,
+    private val dek: ByteArray, private val aead: Aead, private val random: RandomSource, private val allocator: Allocator,
+    private var currentIndex: VaultIndex, private var currentIndexChunks: List<Int>, var seq: Long, private var activeSbIsA: Boolean
 ) {
-    fun commit(files: List<CommitFile>, force: Boolean = false): CommitResult {
-        // Проверяем свободное место до первой записи
-        // ...
-        
-        // Записываем новые чанки
-        // ...
-        
-        io.fsync()
-        
-        // Записываем зашифрованный Index
-        // ...
-        
-        io.fsync()
-        
-        // Записываем новый суперблок seq + 1 в противоположный слот
-        // ...
-        
-        io.fsync()
-        
-        // Перезаписываем освобождённые чанки через Garbage.fillFreeChunk(...)
-        // ...
-        
+    companion object { private const val INDEX_CHUNKS = 2; private const val PLAIN_PER_CHUNK = Constants.CHUNK - 16 }
+    fun listEntries(): List<VaultEntry> = currentIndex.entries.filter { !it.deleted }
+
+    fun readFile(name: String): ByteArray? {
+        val entry = currentIndex.entries.firstOrNull { !it.deleted && it.name == name } ?: return null
+        val out = ByteArray(entry.sizeBytes.toInt())
+        var off = 0
+        for (ci in entry.chunks) {
+            val plain = aead.openOrNull(dek, Vault.deriveChunkNonce(baseNonce, ci.toLong()), io.readChunk(ci), Nonce.chunkAad(geomHash, ci.toLong())) ?: return null
+            val n = minOf(plain.size, out.size - off)
+            System.arraycopy(plain, 0, out, off, n); off += n; plain.fill(0)
+        }
+        return out
+    }
+
+    fun commit(files: List<CommitFile>, deletedNames: Set<String> = emptySet()): CommitResult {
+        val needs = files.map { if (it.data.isEmpty()) 0 else (it.data.size + PLAIN_PER_CHUNK - 1) / PLAIN_PER_CHUNK }
+        val totalReq = needs.sum() + INDEX_CHUNKS
+        if (allocator.freeCount() < totalReq) return CommitResult.OutOfSpace
+
+        val totalChunks = (io.size() / Constants.CHUNK).toInt()
+        val freeList = (1 until totalChunks).filter { !allocator.isUsed(it) }.toMutableList()
+        val adj = (1 until totalChunks - 1).filter { !allocator.isUsed(it) && !allocator.isUsed(it + 1) }.toMutableList()
+        val pairStart = pickRandom(adj, 1)?.first() ?: return CommitResult.OutOfSpace
+        val newIdxChunks = listOf(pairStart, pairStart + 1)
+        freeList.removeAll(newIdxChunks)
+        val dataPool = pickRandom(freeList, needs.sum()) ?: return CommitResult.OutOfSpace
+        allocator.allocate(totalReq) ?: return CommitResult.OutOfSpace
+
+        val replaced = files.map { it.name }.toSet() + deletedNames
+        val obsolete = mutableListOf<Int>()
+        val kept = mutableListOf<VaultEntry>()
+        for (e in currentIndex.entries) if (!e.deleted && e.name in replaced) obsolete.addAll(e.chunks) else if (!e.deleted) kept.add(e)
+        obsolete.addAll(currentIndexChunks)
+
+        var cur = 0; var nextId = (currentIndex.entries.maxOfOrNull { it.id } ?: 0L) + 1L
+        val entries = ArrayList<VaultEntry>(kept.size + files.size).apply { addAll(kept) }
+        for (i in files.indices) {
+            val f = files[i]; val need = needs[i]; val assigned = dataPool.subList(cur, cur + need).toList(); cur += need
+            for (p in 0 until need) {
+                val ci = assigned[p]; val blk = ByteArray(PLAIN_PER_CHUNK); val src = p * PLAIN_PER_CHUNK
+                val n = minOf(PLAIN_PER_CHUNK, f.data.size - src)
+                if (n > 0) System.arraycopy(f.data, src, blk, 0, n)
+                io.writeChunk(ci, aead.seal(dek, Vault.deriveChunkNonce(baseNonce, ci.toLong()), blk, Nonce.chunkAad(geomHash, ci.toLong())))
+                blk.fill(0)
+            }
+            entries.add(VaultEntry(nextId++, f.name, f.format, assigned, f.data.size.toLong(), f.updatedAt, false))
+        }
+        fixate()
+
+        val newIdx = VaultIndex(entries, entries.flatMap { it.chunks }.toSet())
+        val encoded = IndexCodec.encode(newIdx)
+        val hash = Sha256Digest().sha256(encoded)
+        val padded = ByteArray(INDEX_CHUNKS * PLAIN_PER_CHUNK)
+        if (encoded.size + 4 > padded.size) return CommitResult.OutOfSpace
+        ByteBuffer.wrap(padded, 0, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(encoded.size)
+        System.arraycopy(encoded, 0, padded, 4, encoded.size)
+        for (p in 0 until INDEX_CHUNKS) {
+            val ci = newIdxChunks[p]; val part = padded.copyOfRange(p * PLAIN_PER_CHUNK, (p + 1) * PLAIN_PER_CHUNK)
+            io.writeChunk(ci, aead.seal(dek, Vault.deriveChunkNonce(baseNonce, ci.toLong()), part, Nonce.chunkAad(geomHash, ci.toLong())))
+            part.fill(0)
+        }
+        padded.fill(0)
+        fixate()
+
+        val nextSeq = seq + 1L
+        val sbBytes = Superblock(nextSeq, newIdxChunks.first(), INDEX_CHUNKS, hash, random.bytes(24)).toBytes()
+        System.arraycopy(sbBytes, 0, hb, if (activeSbIsA) Constants.SB_B_AT else Constants.SB_A_AT, Constants.SB_SIZE)
+        Vault.writeHeaderCrc(hb)
+        val c0 = io.readChunk(0).copyOf()
+        System.arraycopy(hb, 0, c0, 0, Constants.HEADER)
+        io.writeChunk(0, c0)
+        fixate()
+
+        allocator.free(obsolete, dek, geomHash, baseNonce, random, aead, io)
+        fixate()
+
+        currentIndex = newIdx; currentIndexChunks = newIdxChunks; seq = nextSeq; activeSbIsA = !activeSbIsA
         return CommitResult.Ok(seq)
     }
 
-    fun grow(newBucketMiB: Int): Boolean {
-        val currentBucket = Constants.BUCKETS_MIB
-            .filter { it >= newBucketMiB }
-            .minOrNull() ?: return false
+    /** Строгая фиксация шагов 3, 5, 7 протокола COW-коммита. Порядок менять запрещено. */
+    private fun fixate() { io.fsync() }
 
-        if (currentBucket <= header.argon2Params.mKib / 1024) return false
-
-        // Добавляем новые чанки криптографическим мусором
-        val chunksToAppend = (newBucketMiB * 1024L * 1024L) / Constants.CHUNK - io.size() / Constants.CHUNK
-        
-        for (i in 0 until chunksToAppend.toInt()) {
-            // Записываем случайный блок в новый чанк
-            val chunk = ByteArray(Constants.CHUNK)
-            System.arraycopy(chunk, 0, chunk, 0, Constants.CHUNK)
-            io.writeChunk((io.size() / Constants.CHUNK + i).toInt(), chunk)
+    private fun pickRandom(pool: MutableList<Int>, count: Int): List<Int>? {
+        if (pool.size < count) return null
+        return List(count) {
+            val r = random.bytes(4)
+            val raw = ((r[0].toInt() and 0xFF) shl 24) or ((r[1].toInt() and 0xFF) shl 16) or ((r[2].toInt() and 0xFF) shl 8) or (r[3].toInt() and 0xFF)
+            pool.removeAt((raw ushr 1) % pool.size)
         }
-
-        io.fsync()
-        
-        return true
     }
 
-    fun close() {
-        dek.fill(0)
-        // Затираем все буферы в памяти
+    fun grow(newBucketMiB: Int): Boolean {
+        val target = Constants.BUCKETS_MIB.filter { it >= newBucketMiB }.minOrNull() ?: return false
+        val curChunks = (io.size() / Constants.CHUNK).toInt()
+        val tgtChunks = ((target.toLong() * 1024L * 1024L) / Constants.CHUNK).toInt()
+        if (tgtChunks <= curChunks) return false
+        for (i in curChunks until tgtChunks) Garbage.fillFreeChunk(i, dek, geomHash, baseNonce, random, aead, io)
+        fixate(); allocator.onGrow(tgtChunks.toLong() * Constants.CHUNK); return true
     }
-}
 
-private fun ByteArray.readIntBe(offset: Int): Int {
-    return (this[offset].toInt() and 0xff) or
-           ((this[offset + 1].toInt() and 0xff) shl 8) or
-           ((this[offset + 2].toInt() and 0xff) shl 16) or
-           ((this[offset + 3].toInt() and 0xff) shl 24)
+    fun close() { dek.fill(0); baseNonce.fill(0) }
 }
 
 data class CommitFile(val name: String, val format: Byte, val data: ByteArray, val updatedAt: Long)
-
 sealed interface CommitResult {
     data class Ok(val seq: Long) : CommitResult
     object OutOfSpace : CommitResult
