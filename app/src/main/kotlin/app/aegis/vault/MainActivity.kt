@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import app.aegis.vault.nav.StartRoute
@@ -24,12 +24,16 @@ class MainActivity : ComponentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE
         )
         val vaultFile = File(noBackupFilesDir, "vault.bin")
-        val startRoute = StartRouteResolver.resolve(vaultFile)
+        val initialRoute = StartRouteResolver.resolve(vaultFile)
 
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    AegisRootScaffold(startRoute)
+                    AegisRootScaffold(
+                        initialRoute = initialRoute,
+                        vaultFile = vaultFile,
+                        onExitApp = { finish() }
+                    )
                 }
             }
         }
@@ -37,12 +41,32 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AegisRootScaffold(startRoute: StartRoute) {
-    val label = when (startRoute) {
-        StartRoute.Onboarding -> "Aegis Vault — Первый запуск"
-        StartRoute.Unlock -> "Aegis Vault — Разблокировка"
-    }
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(text = label)
+private fun AegisRootScaffold(
+    initialRoute: StartRoute,
+    vaultFile: File,
+    onExitApp: () -> Unit
+) {
+    var route by remember { mutableStateOf(initialRoute) }
+
+    when (route) {
+        StartRoute.Onboarding -> {
+            val generatedPhrase = remember { Mnemonic.generate(Csprng()) }
+            OnboardingScreen(
+                primaryPhrase = generatedPhrase,
+                onCreateContainer = { _, onProgress ->
+                    onProgress(25)
+                    val rng = Csprng()
+                    Vault.create(vaultFile, ByteArray(0), rng)
+                    onProgress(100)
+                },
+                onExitApp = onExitApp,
+                onCompleted = { route = StartRoute.Unlock }
+            )
+        }
+        StartRoute.Unlock -> {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(text = "Aegis Vault — Разблокировка")
+            }
+        }
     }
 }
