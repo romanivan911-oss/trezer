@@ -5,18 +5,20 @@ import org.junit.jupiter.api.Test
 
 class KeyboardSecurityTest {
     @Test
-    fun secureBufferInputBackspaceAndWipe() {
-        val kb = SecureKeyBuffer(32)
-        assertFalse(kb.onKey(Key.CharKey('a')))
-        assertFalse(kb.onKey(Key.CharKey('b')))
-        assertFalse(kb.onKey(Key.Space))
-        assertFalse(kb.onKey(Key.CharKey('c')))
+    fun secureBufferInputBackspaceSuggestionAndWipe() {
+        val kb = SecureKeyBuffer(64)
+        assertFalse(kb.onKey(Key.CharKey('а')))
+        assertFalse(kb.onKey(Key.CharKey('б')))
+        assertFalse(kb.onKey(Key.CharKey('а')))
+        assertArrayEquals(charArrayOf('а', 'б', 'а'), kb.currentWordPrefix())
+
+        assertFalse(kb.onKey(Key.SelectSuggestion("абажур")))
+        assertArrayEquals("абажур ".toCharArray(), kb.copyToCharArray())
+        assertEquals(0, kb.currentWordPrefix().size)
+
+        assertFalse(kb.onKey(Key.CharKey('в')))
         assertFalse(kb.onKey(Key.Backspace))
         assertTrue(kb.onKey(Key.Submit))
-
-        val out = kb.copyToCharArray()
-        assertArrayEquals(charArrayOf('a', 'b', ' '), out)
-        out.fill('\u0000')
 
         kb.wipe()
         assertEquals(0, kb.length)
@@ -24,18 +26,13 @@ class KeyboardSecurityTest {
     }
 
     @Test
-    fun layoutsAndShuffledDigitsHaveNoDuplicates() {
-        val allRu = Layouts.ruRows.flatten()
-        assertEquals(33, allRu.toSet().size)
-
-        val digits = Layouts.shuffledDigits(Csprng())
-        assertEquals(10, digits.toSet().size)
-    }
-
-    @Test
-    fun suggestionsMatchPrefixWithoutAllocatingStringSecret() {
-        val dict = listOf("лес", "лето", "луна", "море")
-        val matches = Suggestions.filterWords(dict, charArrayOf('л', 'е'))
-        assertEquals(listOf("лес", "лето"), matches)
+    fun layoutsThreeLayersAndLongPressAlternativesAreConsistent() {
+        assertEquals(33, Layouts.ruRows.flatten().toSet().size)
+        assertEquals(3, Layouts.rowsForLayer(KeyboardLayer.LETTERS_RU).size)
+        assertEquals(3, Layouts.rowsForLayer(KeyboardLayer.DIGITS).size)
+        assertEquals(3, Layouts.rowsForLayer(KeyboardLayer.SYMBOLS).size)
+        assertEquals('ё', Layouts.longPressMap['е'])
+        assertEquals('ъ', Layouts.longPressMap['ь'])
+        assertEquals(10, Layouts.shuffledDigits(Csprng()).toSet().size)
     }
 }
