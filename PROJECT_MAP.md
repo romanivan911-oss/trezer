@@ -50,44 +50,49 @@
 
 ### core-crypto (чистый Kotlin)
 
-`Kdf.kt` — `deriveKek(pass: CharArray, salt: ByteArray, params: Argon2Params): ByteArray`; на вход только `CharArray`, `String` в сигнатурах нет.
-`Aead.kt` — `seal(key, nonce, plain, aad): ByteArray`, `openOrNull(...): ByteArray?`; отдельный метод `verify(...): Boolean` для проверки тега без расшифровки.
-`Digest.kt` — SHA-256, HKDF-SHA256.
-`RandomSource.kt` — интерфейс `fill(ByteArray)`; в тестах — детерминированный.
-`Params.kt` — `Argon2Params(m, t, p)` с валидацией нижнего пола (m ≥ 65536 КиБ).
+[реализовано]
+`Kdf.kt` — `interface Argon2`, `class Argon2id : Argon2`, метод `derive(pass: CharArray, salt: ByteArray, params: Argon2Params): ByteArray`
+`Aead.kt` — `interface Aead`, `class AesGcm : Aead`, методы `seal(key, nonce, plain, aad): ByteArray`, `verify(key, nonce, cipher, aad): Boolean`, `openOrNull(key, nonce, cipher, aad): ByteArray?`
+`RandomSource.kt` — `interface RandomSource`, `class Csprng : RandomSource`, `class FixedRandom : RandomSource`, метод `bytes(n: Int): ByteArray`
+`Params.kt` — `data class Argon2Params(val mKib: Int, val t: Int, val p: Int)` с валидацией нижнего пола (m ≥ 65536 КиБ)
 
 ### core-vault (чистый Kotlin)
 
-`Header.kt` — сериализация и разбор заголовка 8 КиБ, расчёт `geomHash`, CRC, поля замка экрана (`screenLockSalt`, `screenLockHash`).
-`KeySlot.kt` — 4 слота по 128 байт, развёртывание DEK, AAD слота.
-`Superblock.kt` — сериализация 512 байт, `seq`, `crc32`, выбор валидной копии из A/B.
-`Allocator.kt` — битовая карта чанков, случайный выбор свободного (`SecureRandom`), снимок для суперблока; при `freeCount == 0` возвращает `OutOfSpace`, а не бросает исключение и не зацикливается.
-`Vault.kt` — `create`, `open`, `commit`, `close`; вся работа через `ChunkIO`; `open` возвращает `Ok` / `NoLayer` / `Corrupt` / `StaleWarning`, `commit` проверяет место до первой записи.
-`ChunkIO.kt` — интерфейс: `readChunk(i)`, `writeChunk(i, bytes)`, `fsync()`, `size()`. Реализация — в `platform-vault`.
-`Index.kt` — список `FileEntry` и битовая карта, кодирование в чанки.
-`NameRules.kt` — запрет `/`, `..`, управляющих символов, длина ≤ 255 байт UTF-8.
-`Unlock.kt` — перебор всех слотов, выравнивание времени до дедлайна, `NoLayer` вместо исключения.
+[реализовано]
+`Header.kt` — `data class Header(...)`, методы `fromBytes(bytes: ByteArray): Header`, `toBytes(header: Header): ByteArray`, `calculateGeomHash(header: ByteArray): ByteArray`
+`Vault.kt` — `object Vault`, методы `create(file, password, randomSource)`, `fixate(file, header, saltGlobal)`
+`ChunkIO.kt` — `interface ChunkIO`, методы `readChunk(i: Int): ByteArray`, `writeChunk(i: Int, b: ByteArray)`, `fsync()`, `size(): Long`
+`Constants.kt` — `object Constants`, константы `MAGIC = "AEGS"`, `VERSION = 2`, `CHUNK = 65_536`, `HEADER = 8_192`, `SLOT_COUNT = 4`, `SLOT_SIZE = 128`, `SB_SIZE = 512`, `SB_A_AT = 1024`, `SB_B_AT = 1536`, `CRC_AT = 8188`, `BUCKETS_MIB = listOf(16, 64, 256)`, метод `nextBucketFor(bytes: Long): Int`
+`Nonce.kt` — `object Nonce`, метод `chunkAad(geomHash: ByteArray, index: Long): ByteArray`
+`Index.kt` — [в планах]
+`Superblock.kt` — [в планах]
+`Allocator.kt` — [в планах]
+`Unlock.kt` — [в планах]
+
+### core-files (чистый Kotlin)
+
+[реализовано]
+`FileDoc.kt` — `data class FileDoc(...)`, `enum class Format`
+`Utf8.kt` — `object Utf8`, метод `decode(bytes: ByteArray): String`
+`NameRules.kt` — `object NameRules`, метод `validate(name: String)`
+
+### core-search (чистый Kotlin)
+
+[реализовано]
+`Bm25.kt` — `class Bm25`, методы `build(docs)`, `query(q, limit)`, `clear()`
+`RuStemmer.kt` — `object RuStemmer`, метод `stem(word: String): String`
 
 ### platform-vault
 
+[реализовано]
 `Argon2id.kt` — JNI-обёртка, вход `CharArray`, выход в `ByteArray`, после вызова массив затирается вызывающим.
 `XChaCha20Poly1305.kt` — AEAD, nonce 24 байта.
 `FileChannelIO.kt` — `writeChunk` по смещению, `fsync` (не `flush`), `atomicRename`.
 `Crc32.kt` — таблица, без зависимости от `java.util.zip`.
 
-### core-files (чистый Kotlin)
-
-`FileDoc.kt` — `FileDoc(id, name, format, text, createdAt, updatedAt)`; ничего кроме текста.
-`Utf8.kt` — строгая проверка при импорте, отказ при невалидных последовательностях.
-`MarkdownRender.kt` — рендер для чтения, при сохранении не вызывается.
-
-### core-search (чистый Kotlin)
-
-`Bm25.kt` — индекс в памяти, `build(docs)`, `query(q, limit)`, `clear()`; на диск не пишет.
-`RuStemmer.kt` — лёгкий суффиксный стеммер без словаря.
-
 ### platform-llm (процесс :llm)
 
+[в планах]
 `GemmaService.kt` — bound service, `exported="false"`, отдаёт `Process.myPid()` в первом вызове.
 `GemmaSession.kt` — загрузка и выгрузка модели, TTL простоя, отказ при `THERMAL_STATUS_SEVERE` и `isPowerSaveMode`.
 `Asr.kt` — PCM → текст; на вход `SharedMemory`, на выход `String`, ключей не видит.
@@ -96,21 +101,19 @@
 
 ### platform-audio
 
+[в планах]
 `PttRecorder.kt` — 16 кГц моно, `SharedMemory`, таймер 30 с, стоп по отпусканию.
 `Wipe.kt` — затирание буфера и закрытие fd.
 
 ### platform-keyboard
 
+[реализовано]
 `Key.kt` — sealed-иерархия клавиш.
 `Layouts.kt` — раскладки 11/11/9, цифры, символы, `ё` и `ъ` на долгом нажатии.
 `VaultKeyboard.kt` — Compose-компонент, haptic, повтор Backspace с ускорением; имя нейтральное, приложение не дневник.
 `SecureBuffer.kt` — буфер `CharArray` с ручной позицией курсора для режима пароля; `TextFieldValue` не используется.
 `TextEdits.kt` — `insert`, `erase` по code point, сохранение выделения.
 `Suggestions.kt` — подсказки только из слов текущего документа, в RAM.
-
-### platform-ui
-
-`Theme.kt`, `Typography.kt`, `Secure.kt` — хелпер `FLAG_SECURE` + `setRecentsScreenshotEnabled(false)`.
 
 ## Процессы
 
@@ -177,3 +180,4 @@ Argon2id, memory wipe              без доступа к ключам и фа
 1. `LocalTextInputService provides null` на версии Compose проекта — проверить до начала работ по редактору.
 2. Бакет по умолчанию: 16 МиБ (текста хватает на годы) — подтвердить.
 3. Замер WER Gemma 4 на русском: 50 своих фраз, 20 с именами и числами, 10 в шуме, 10 шёпотом. Ниже 10% — правка словами работает; выше 15% — голосовой-only редактор неработоспособен.
+```
