@@ -5,3 +5,4 @@ include(
     ":core-files",
     ":core-search"
 )
+include(":platform-vault")
