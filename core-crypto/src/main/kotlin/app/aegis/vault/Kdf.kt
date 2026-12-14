@@ -39,22 +39,4 @@ class Argon2id : Kdf {
         p: Int
     ): ByteArray
 }
-
-/**
- * Обёртка для вызова JNI-функции Argon2id.
- */
-object Argon2idWrapper {
-    init {
-        System.loadLibrary("argon2")
-    }
-    
-    @JvmStatic
-    external fun derive(
-        pass: CharArray,
-        salt: ByteArray,
-        mKib: Int,
-        t: Int,
-        p: Int
-    ): ByteArray
-}
 ```
