@@ -64,9 +64,8 @@ while done < MAX_STEPS:
     lines = TASK_FILE.read_text(encoding="utf-8-sig").splitlines()
     idx, step = -1, ""
     for i, line in enumerate(lines):
-        m = re.match(r"^- \[ \] (.+)\$", line)
-        if m:
-            cand = m.group(1)
+        if line.startswith("- [ ] "):
+            cand = line[6:].strip()
             if not re.search(r"(^Шаг (1|119):|wordlist_ru\.txt|Я Т|роверить вручную|америть)", cand):
                 idx, step = i, cand
                 break
@@ -94,7 +93,6 @@ while done < MAX_STEPS:
             created_new = True
         target_files.append(str(p))
 
-    # Собираем существующие файлы модуля в read-only контекст, чтобы модель видела соседние классы
     read_context = [CHEATSHEET, MAP_FILE]
     if target_files:
         mod_root = Path(target_files[0]).parts[0]
@@ -109,7 +107,7 @@ while done < MAX_STEPS:
         f"ыполни строго одну задачу: {step}\n"
         f"пирайся на архитектуру из {MAP_FILE.name}, запреты из {CHEATSHEET.name} (MAGIC = \"AEGS\", без String для паролей, без INTERNET, без flush) и соседние классы модуля.\n"
         f"акет файлов: package app.aegis.vault\n"
-        f"ыведи полный, чистый, компилируемый код файла целиком без заглушек TODO и без markdown-разметки ```."
+        f"ыведи полный, чистый, компилиемый код файла целиком без заглушек TODO и без markdown-разметки ```."
     )
 
     ok_aider = run_aider(target_files, read_context, prompt)
@@ -132,7 +130,6 @@ while done < MAX_STEPS:
             if g.returncode == 0:
                 passed = True
             else:
-                # 1 быстрая попытка поправить ошибку компиляции по логу Gradle
                 err_lines = "\n".join([l for l in (g.stdout + "\n" + g.stderr).splitlines() if "e:" in l or "FAILURE" in l or "Assertion" in l][:25])
                 log("шибка сборки/теста, отправляем стектрейс модели на исправление...")
                 fix_prompt = f"справь ошибку компиляции или теста в подключенном файле по логу Gradle:\n{err_lines}"
@@ -155,7 +152,7 @@ while done < MAX_STEPS:
                 passed = False
 
     if passed:
-        lines[idx] = re.sub(r"^- \[ \]", "- [x]", lines[idx])
+        lines[idx] = "- [x] " + step
         log(f"СХ [x]: {step}")
         done += 1
     else:
@@ -163,7 +160,7 @@ while done < MAX_STEPS:
             subprocess.run(["git", "reset", "--hard", head_before, "--quiet"], check=False)
         elif created_new and target_files:
             Path(target_files[0]).unlink(missing_ok=True)
-        lines[idx] = re.sub(r"^- \[ \]", "- [!]", lines[idx])
+        lines[idx] = "- [!] " + step
         log(f" [!]: {step}")
 
     TASK_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
