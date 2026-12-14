@@ -161,7 +161,7 @@ internal data class Argon2Params(
 )
 
 internal object Constants {
-    const val MAGIC = "AEGIS"
+    const val MAGIC = "AEGSS"
     const val VERSION = 1
     const val HEADER = 4096
     const val CHUNK = 65536
