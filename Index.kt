@@ -1,132 +1,158 @@
 package app.aegis.vault
 
-import java.security.MessageDigest
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 
 internal data class Index(
-    val magic: ByteArray,
-    val version: Int,
-    val mapSize: Int,
-    val map: ByteArray
+    val fileCount: Long,
+    val files: List<FileEntry>
 ) {
-    companion object {
-        private const val MAGIC_LENGTH = 4
-        private const val VERSION_LENGTH = 4
-        private const val MAP_SIZE_LENGTH = 4
+    internal data class FileEntry(
+        val name: String,
+        val format: Format,
+        val size: Long,
+        val chunkCount: Int,
+        val chunkIds: List<Long>,
+        val createdAt: Long,
+        val updatedAt: Long,
+        val sha256: ByteArray
+    ) {
+        enum class Format {
+            TXT, MD
+        }
+    }
+
+    fun toBytes(): ByteArray {
+        val baos = ByteArrayOutputStream()
+        val dos = DataOutputStream(baos)
         
-        // Фиксированные размеры карты в МиБ и соответствующие количества чанков
-        private val FIXED_SIZES = mapOf(
-            16 to 256,   // 16 MiB -> 256 chunks (32 bytes)
-            64 to 1024,  // 64 MiB -> 1024 chunks (128 bytes)
-            256 to 4096  // 256 MiB -> 4096 chunks (512 bytes)
-        )
+        // Записываем fileCount как varint
+        writeVarInt(dos, fileCount)
         
-        fun fromBytes(bytes: ByteArray): Index {
-            require(bytes.size >= Constants.HEADER) { "Index must be at least ${Constants.HEADER} bytes" }
+        // Записываем файлы
+        files.forEach { file ->
+            // Записываем nameLen (u16) и name (utf8)
+            val nameBytes = file.name.toByteArray(Charsets.UTF_8)
+            dos.writeShort(nameBytes.size)
+            dos.write(nameBytes)
             
-            val magic = bytes.copyOfRange(0, MAGIC_LENGTH)
-            require(String(magic) == Constants.MAGIC) { "Invalid magic number" }
+            // Записываем format (u8: 1=TXT, 2=MD)
+            dos.writeByte(file.format.ordinal + 1)
             
-            val version = bytes.getInt(4)
-            require(version == Constants.VERSION) { "Unsupported version" }
+            // Записываем size (u64)
+            dos.writeLong(file.size)
             
-            val mapSize = bytes.getInt(8)
+            // Записываем chunkCount (u32)
+            dos.writeInt(file.chunkCount)
             
-            // Проверяем, что размер карты соответствует одному из фиксированных значений
-            require(FIXED_SIZES.values.contains(mapSize)) { "Invalid map size: $mapSize" }
+            // Записываем chunkIds как varint
+            file.chunkIds.forEach { chunkId ->
+                writeVarInt(dos, chunkId)
+            }
             
-            val map = bytes.copyOfRange(12, 12 + mapSize * 32) // Каждый чанк - 32 байта
+            // Записываем createdAt (u64)
+            dos.writeLong(file.createdAt)
             
-            return Index(magic, version, mapSize, map)
+            // Записываем updatedAt (u64)
+            dos.writeLong(file.updatedAt)
+            
+            // Записываем sha256 (32 байта)
+            dos.write(file.sha256)
         }
         
-        fun toBytes(index: Index): ByteArray {
-            val result = ByteArray(Constants.HEADER)
+        return baos.toByteArray()
+    }
+
+    companion object {
+        fun fromBytes(bytes: ByteArray): Index {
+            val bais = java.io.ByteArrayInputStream(bytes)
+            val dis = DataInputStream(bais)
             
-            // MAGIC
-            System.arraycopy(index.magic, 0, result, 0, MAGIC_LENGTH)
+            // Читаем fileCount как varint
+            val fileCount = readVarInt(dis)
             
-            // VERSION
-            result.putInt(4, index.version)
+            val files = mutableListOf<FileEntry>()
             
-            // MAP_SIZE
-            result.putInt(8, index.mapSize)
+            repeat(fileCount.toInt()) {
+                // Читаем nameLen (u16) и name (utf8)
+                val nameLen = dis.readUnsignedShort()
+                val nameBytes = ByteArray(nameLen)
+                dis.readFully(nameBytes)
+                val name = String(nameBytes, Charsets.UTF_8)
+                
+                // Читаем format (u8: 1=TXT, 2=MD)
+                val formatOrdinal = dis.readByte().toInt() - 1
+                val format = when (formatOrdinal) {
+                    0 -> FileEntry.Format.TXT
+                    1 -> FileEntry.Format.MD
+                    else -> throw IllegalArgumentException("Unknown format")
+                }
+                
+                // Читаем size (u64)
+                val size = dis.readLong()
+                
+                // Читаем chunkCount (u32)
+                val chunkCount = dis.readInt()
+                
+                // Читаем chunkIds как varint
+                val chunkIds = mutableListOf<Long>()
+                repeat(chunkCount) {
+                    chunkIds.add(readVarInt(dis))
+                }
+                
+                // Читаем createdAt (u64)
+                val createdAt = dis.readLong()
+                
+                // Читаем updatedAt (u64)
+                val updatedAt = dis.readLong()
+                
+                // Читаем sha256 (32 байта)
+                val sha256 = ByteArray(32)
+                dis.readFully(sha256)
+                
+                files.add(FileEntry(
+                    name = name,
+                    format = format,
+                    size = size,
+                    chunkCount = chunkCount,
+                    chunkIds = chunkIds,
+                    createdAt = createdAt,
+                    updatedAt = updatedAt,
+                    sha256 = sha256
+                ))
+            }
             
-            // MAP
-            System.arraycopy(index.map, 0, result, 12, index.map.size)
+            return Index(fileCount, files)
+        }
+
+        private fun writeVarInt(dos: DataOutputStream, value: Long) {
+            var v = value
+            while (v >= 0x80) {
+                dos.writeByte((v and 0x7F).toInt() or 0x80)
+                v = v shr 7
+            }
+            dos.writeByte(v.toInt())
+        }
+
+        private fun readVarInt(dis: DataInputStream): Long {
+            var result = 0L
+            var shift = 0
+            
+            while (true) {
+                val b = dis.readByte().toInt() and 0xFF
+                result = result or ((b and 0x7F).toLong() shl shift)
+                
+                if (b and 0x80 == 0) {
+                    break
+                }
+                
+                shift += 7
+            }
             
             return result
         }
-        
-        fun createEmpty(mapSizeMiB: Int): Index {
-            val mapSize = FIXED_SIZES[mapSizeMiB] ?: throw IllegalArgumentException("Unsupported map size: $mapSizeMiB")
-            val map = ByteArray(mapSize * 32) // Каждый чанк - 32 байта
-            
-            return Index(
-                magic = Constants.MAGIC.toByteArray(Charsets.UTF_8),
-                version = Constants.VERSION,
-                mapSize = mapSize,
-                map = map
-            )
-        }
-        
-        fun encodeMap(map: ByteArray, mapSize: Int): ByteArray {
-            // Кодирование карты - простое копирование с проверкой размера
-            val expectedSize = mapSize * 32
-            require(map.size == expectedSize) { "Invalid map size. Expected: $expectedSize, Actual: ${map.size}" }
-            
-            return map.copyOf()
-        }
-        
-        fun decodeMap(encodedMap: ByteArray, mapSize: Int): ByteArray {
-            // Декодирование карты - простое копирование с проверкой размера
-            val expectedSize = mapSize * 32
-            require(encodedMap.size == expectedSize) { "Invalid encoded map size. Expected: $expectedSize, Actual: ${encodedMap.size}" }
-            
-            return encodedMap.copyOf()
-        }
-        
-        // Тесты для проверки кодирования и декодирования на всех размерах
-        fun testEncodingDecoding() {
-            // Тест 1: 16 MiB -> 256 чанков (32 байта)
-            val map16MiB = createEmpty(16)
-            val encoded16MiB = encodeMap(map16MiB.map, 256)
-            val decoded16MiB = decodeMap(encoded16MiB, 256)
-            
-            assert(map16MiB.map.contentEquals(decoded16MiB)) { "Encoding/decoding failed for 16 MiB map" }
-            
-            // Тест 2: 64 MiB -> 1024 чанков (128 байт)
-            val map64MiB = createEmpty(64)
-            val encoded64MiB = encodeMap(map64MiB.map, 1024)
-            val decoded64MiB = decodeMap(encoded64MiB, 1024)
-            
-            assert(map64MiB.map.contentEquals(decoded64MiB)) { "Encoding/decoding failed for 64 MiB map" }
-            
-            // Тест 3: 256 MiB -> 4096 чанков (512 байт)
-            val map256MiB = createEmpty(256)
-            val encoded256MiB = encodeMap(map256MiB.map, 4096)
-            val decoded256MiB = decodeMap(encoded256MiB, 4096)
-            
-            assert(map256MiB.map.contentEquals(decoded256MiB)) { "Encoding/decoding failed for 256 MiB map" }
-        }
     }
-    
-    fun toBytes(): ByteArray {
-        return Index.toBytes(this)
-    }
-}
-
-// Расширение для ByteArray чтобы получить Int из байтов
-private fun ByteArray.getInt(index: Int): Int {
-    return (this[index].toInt() and 0xff) or
-           ((this[index + 1].toInt() and 0xff) shl 8) or
-           ((this[index + 2].toInt() and 0xff) shl 16) or
-           ((this[index + 3].toInt() and 0xff) shl 24)
-}
-
-// Расширение для ByteArray чтобы записать Int в байты
-private fun ByteArray.putInt(index: Int, value: Int) {
-    this[index] = (value and 0xff).toByte()
-    this[index + 1] = (value shr 8 and 0xff).toByte()
-    this[index + 2] = (value shr 16 and 0xff).toByte()
-    this[index + 3] = (value shr 24 and 0xff).toByte()
 }
