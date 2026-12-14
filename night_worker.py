@@ -107,48 +107,38 @@ while done < MAX_STEPS:
         f"ыполни строго одну задачу: {step}\n"
         f"пирайся на архитектуру из {MAP_FILE.name}, запреты из {CHEATSHEET.name} (MAGIC = \"AEGS\", без String для паролей, без INTERNET, без flush) и соседние классы модуля.\n"
         f"акет файлов: package app.aegis.vault\n"
-        f"ыведи полный, чистый, компилиемый код файла целиком без заглушек TODO и без markdown-разметки ```."
+        f"ыведи полный, чистый, компилируемый код файла целиком без заглушек TODO и без markdown-разметки ```."
     )
 
     ok_aider = run_aider(target_files, read_context, prompt)
     if target_files:
-        clean_fences(target_files[0])
+        clean_fences(target_files)
 
     head_after = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     passed = False
 
     if ok_aider and head_before != head_after:
+        # ЯТЬЯ  1: Gradle test (по модулю или по всему проекту)
         gradle_task = "test"
         if target_files:
-            m_mod = re.match(r"^(core-[^\\/]+)[\\/]", target_files[0])
+            m_mod = re.match(r"^(core-[^\\/]+)[\\/]", target_files)
             if m_mod:
                 gradle_task = f":{m_mod.group(1)}:test"
 
-        if Path("gradlew.bat").exists() and gradle_task != "test":
-            log(f"роверка компиляции и тестов: gradlew.bat {gradle_task}")
-            g = subprocess.run(["cmd", "/c", "gradlew.bat", gradle_task, "--console=plain", "--quiet"], capture_output=True, text=True, encoding="utf-8", errors="replace")
-            if g.returncode == 0:
-                passed = True
-            else:
-                err_lines = "\n".join([l for l in (g.stdout + "\n" + g.stderr).splitlines() if "e:" in l or "FAILURE" in l or "Assertion" in l][:25])
-                log("шибка сборки/теста, отправляем стектрейс модели на исправление...")
-                fix_prompt = f"справь ошибку компиляции или теста в подключенном файле по логу Gradle:\n{err_lines}"
-                run_aider(target_files, read_context, fix_prompt)
-                if target_files:
-                    clean_fences(target_files[0])
-                g2 = subprocess.run(["cmd", "/c", "gradlew.bat", gradle_task, "--console=plain", "--quiet"], capture_output=True, text=True, encoding="utf-8", errors="replace")
-                if g2.returncode == 0:
-                    passed = True
-                else:
-                    with LOG_FILE.open("a", encoding="utf-8") as f:
-                        f.write(g2.stdout + "\n" + g2.stderr + "\n")
-        else:
+        log(f"апуск обязательной проверки: gradlew.bat {gradle_task}")
+        g = subprocess.run(["cmd", "/c", "gradlew.bat", gradle_task, "--console=plain", "--quiet"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if g.returncode == 0:
             passed = True
+        else:
+            with LOG_FILE.open("a", encoding="utf-8") as f:
+                f.write(g.stdout + "\n" + g.stderr + "\n")
 
+        # ЯТЬЯ  2: рхитектурные запреты check.sh
         if passed and Path("scripts/check.sh").exists():
-            c = subprocess.run(["bash", "scripts/check.sh"], capture_output=True, text=True)
+            log("апуск проверки запретов: scripts/check.sh")
+            c = subprocess.run(["bash", "scripts/check.sh"], capture_output=True, text=True, encoding="utf-8", errors="replace")
             if c.returncode != 0:
-                log("арушены правила в scripts/check.sh!")
+                log(f"арушены правила в scripts/check.sh:\n{c.stdout}\n{c.stderr}")
                 passed = False
 
     if passed:
@@ -159,7 +149,7 @@ while done < MAX_STEPS:
         if head_before != head_after:
             subprocess.run(["git", "reset", "--hard", head_before, "--quiet"], check=False)
         elif created_new and target_files:
-            Path(target_files[0]).unlink(missing_ok=True)
+            Path(target_files).unlink(missing_ok=True)
         lines[idx] = "- [!] " + step
         log(f" [!]: {step}")
 
