@@ -74,6 +74,75 @@ internal data class Header(
             
             return MessageDigest.getInstance("SHA-256").digest(combined)
         }
+        
+        // Тесты для проверки поведения geomHash
+        fun testGeomHashBehavior() {
+            // Создаем базовый заголовок
+            val baseHeader = Header(
+                magic = Constants.MAGIC.toByteArray(Charsets.UTF_8),
+                version = Constants.VERSION,
+                geomHash = ByteArray(32) { 0 },
+                salt = ByteArray(16) { 1 },
+                argon2Params = Argon2Params(1024, 2, 1),
+                encryptedKey = ByteArray(32) { 2 }
+            )
+            
+            // Тест 1: изменение bucketMiB не меняет geomHash
+            val headerWithDifferentBucket = baseHeader.copy(
+                argon2Params = Argon2Params(2048, 2, 1) // Изменяем bucketMiB
+            )
+            
+            val bytes1 = toBytes(baseHeader)
+            val bytes2 = toBytes(headerWithDifferentBucket)
+            
+            val geomHash1 = calculateGeomHash(bytes1)
+            val geomHash2 = calculateGeomHash(bytes2)
+            
+            // Проверяем, что geomHash не изменился при изменении bucketMiB
+            assert(geomHash1.contentEquals(geomHash2)) { "Изменение bucketMiB должно оставаться без изменений в geomHash" }
+            
+            // Тест 2: изменение saltGlobal меняет geomHash
+            val headerWithDifferentSalt = baseHeader.copy(
+                salt = ByteArray(16) { 3 } // Изменяем salt
+            )
+            
+            val bytes3 = toBytes(baseHeader)
+            val bytes4 = toBytes(headerWithDifferentSalt)
+            
+            val geomHash3 = calculateGeomHash(bytes3)
+            val geomHash4 = calculateGeomHash(bytes4)
+            
+            // Проверяем, что geomHash изменился при изменении salt
+            assert(!geomHash3.contentEquals(geomHash4)) { "Изменение salt должно менять geomHash" }
+            
+            // Тест 3: изменение слота не меняет geomHash
+            val headerWithDifferentSlot = baseHeader.copy(
+                encryptedKey = ByteArray(32) { 4 } // Изменяем encryptedKey (слот)
+            )
+            
+            val bytes5 = toBytes(baseHeader)
+            val bytes6 = toBytes(headerWithDifferentSlot)
+            
+            val geomHash5 = calculateGeomHash(bytes5)
+            val geomHash6 = calculateGeomHash(bytes6)
+            
+            // Проверяем, что geomHash не изменился при изменении слота
+            assert(geomHash5.contentEquals(geomHash6)) { "Изменение слота должно оставаться без изменений в geomHash" }
+            
+            // Тест 4: изменение baseNonce меняет geomHash
+            val headerWithDifferentNonce = baseHeader.copy(
+                argon2Params = Argon2Params(1024, 3, 1) // Изменяем baseNonce (t параметр)
+            )
+            
+            val bytes7 = toBytes(baseHeader)
+            val bytes8 = toBytes(headerWithDifferentNonce)
+            
+            val geomHash7 = calculateGeomHash(bytes7)
+            val geomHash8 = calculateGeomHash(bytes8)
+            
+            // Проверяем, что geomHash изменился при изменении baseNonce
+            assert(!geomHash7.contentEquals(geomHash8)) { "Изменение baseNonce должно менять geomHash" }
+        }
     }
     
     fun toBytes(): ByteArray {
