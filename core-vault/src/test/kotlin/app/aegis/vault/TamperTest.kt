@@ -1,209 +1,130 @@
 package app.aegis.vault
 
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
 import java.io.File
-import java.nio.file.Files
-import java.util.Arrays
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
-internal class TamperTest {
-    @Test
-    fun tamperHeaderReturnsCorrupt() {
-        val file = File.createTempFile("vault", ".tmp")
-        file.deleteOnExit()
-
-        val password = "password".toByteArray()
-        val randomSource = object : RandomSource {
-            override fun bytes(len: Int): ByteArray = ByteArray(len) { 0x42 }
+class TamperTest {
+    private class MemoryChunkIO(initial: ByteArray = ByteArray(0), totalChunks: Int = 12) : ChunkIO {
+        private val chunks = mutableMapOf<Int, ByteArray>()
+        private var sizeBytes = totalChunks.toLong() * Constants.CHUNK
+        init {
+            if (initial.isNotEmpty()) {
+                val c0 = ByteArray(Constants.CHUNK)
+                System.arraycopy(initial, 0, c0, 0, minOf(initial.size, Constants.CHUNK))
+                chunks[0] = c0
+            }
         }
+        override fun readChunk(i: Int): ByteArray = chunks[i]?.copyOf() ?: ByteArray(Constants.CHUNK)
+        override fun writeChunk(i: Int, b: ByteArray) {
+            chunks[i] = b.copyOf()
+            val end = (i + 1).toLong() * Constants.CHUNK
+            if (end > sizeBytes) sizeBytes = end
+        }
+        override fun fsync() {}
+        override fun size(): Long = sizeBytes
+    }
 
-        Vault.create(file, password, randomSource)
+    private val fastKdf = object : Argon2 {
+        override fun derive(pass: CharArray, salt: ByteArray, params: Argon2Params): ByteArray = ByteArray(32) { 0x33 }
+    }
 
-        // Инвертируем один байт в заголовке
-        val io = InMemoryChunkIO(file)
+    private val xorAead = object : Aead {
+        override fun seal(key: ByteArray, nonce: ByteArray, plain: ByteArray, aad: ByteArray): ByteArray {
+            val out = ByteArray(plain.size + 16)
+            for (i in plain.indices) out[i] = (plain[i].toInt() xor key[i % key.size].toInt() xor nonce[i % nonce.size].toInt()).toByte()
+            val tag = Sha256Digest().hmacSha256(key, nonce + aad + out.copyOf(plain.size))
+            System.arraycopy(tag, 0, out, plain.size, 16)
+            return out
+        }
+        override fun verify(key: ByteArray, nonce: ByteArray, cipher: ByteArray, aad: ByteArray): Boolean = openOrNull(key, nonce, cipher, aad) != null
+        override fun openOrNull(key: ByteArray, nonce: ByteArray, cipher: ByteArray, aad: ByteArray): ByteArray? {
+            if (cipher.size < 16) return null
+            val bodyLen = cipher.size - 16
+            if (!Sha256Digest().hmacSha256(key, nonce + aad + cipher.copyOf(bodyLen)).copyOf(16).contentEquals(cipher.copyOfRange(bodyLen, cipher.size))) return null
+            return ByteArray(bodyLen) { i -> (cipher[i].toInt() xor key[i % key.size].toInt() xor nonce[i % nonce.size].toInt()).toByte() }
+        }
+    }
+
+    private fun initContainer(pass: CharArray, totalChunks: Int = 12): MemoryChunkIO {
+        val file = File.createTempFile("aegis_test", ".bin").apply { deleteOnExit() }
+        Vault.create(file, "unused".toByteArray(), FixedRandom(10L))
+        val io = MemoryChunkIO(file.readBytes(), totalChunks)
         val c0 = io.readChunk(0)
-        c0[10] = (c0[10].toInt() xor 0x01).toByte()
+        val header = Header.fromBytes(c0.copyOf(Constants.HEADER))
+        val kek = fastKdf.derive(pass, header.salt, header.argon2Params)
+        val dek = ByteArray(32) { 0x77 }
+
+        val slot = ByteArray(Constants.SLOT_SIZE).apply { this[0] = 1 }
+        val slotNonce = ByteArray(24) { 0x12 }
+        System.arraycopy(slotNonce, 0, slot, 48, 24)
+        val aad = ByteBuffer.allocate(51).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put(Constants.MAGIC.toByteArray(Charsets.UTF_8)); putShort(Constants.VERSION.toShort()); put(0.toByte()); put(slot, 36, 12); put(header.geomHash)
+        }.array()
+        System.arraycopy(xorAead.seal(kek, slotNonce, dek, aad), 0, slot, 72, 48)
+        System.arraycopy(slot, 0, c0, 128, Constants.SLOT_SIZE)
+
+        val emptyIdx = IndexCodec.encode(VaultIndex(emptyList(), emptySet()))
+        val plainPerChunk = Constants.CHUNK - 16
+        val padded = ByteArray(2 * plainPerChunk)
+        ByteBuffer.wrap(padded, 0, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(emptyIdx.size)
+        System.arraycopy(emptyIdx, 0, padded, 4, emptyIdx.size)
+        val baseNonce = c0.copyOfRange(88, 112)
+        for (p in 0..1) {
+            val ci = 1 + p
+            io.writeChunk(ci, xorAead.seal(dek, Vault.deriveChunkNonce(baseNonce, ci.toLong()), padded.copyOfRange(p * plainPerChunk, (p + 1) * plainPerChunk), Nonce.chunkAad(header.geomHash, ci.toLong())))
+        }
+        val sbA = Superblock(1L, 1, 2, Sha256Digest().sha256(emptyIdx), ByteArray(24) { 0x55 }).toBytes()
+        System.arraycopy(sbA, 0, c0, Constants.SB_A_AT, Constants.SB_SIZE)
+        val hb = c0.copyOf(Constants.HEADER).also { Vault.writeHeaderCrc(it) }
+        System.arraycopy(hb, 0, c0, 0, Constants.HEADER)
         io.writeChunk(0, c0)
-
-        val kdf = object : Argon2 {
-            override fun derive(pass: CharArray, salt: ByteArray, params: Argon2Params): ByteArray =
-                "derived_key".toByteArray()
-        }
-        val aead = object : Aead {
-            override fun verify(key: ByteArray, nonce: ByteArray, data: ByteArray, aad: ByteArray): Boolean = true
-            override fun openOrNull(key: ByteArray, nonce: ByteArray, data: ByteArray, aad: ByteArray): ByteArray? = data
-        }
-
-        val res = Vault.open(password.decodeToString().toCharArray(), io, kdf, aead)
-        assertTrue(res is Vault.OpenResult.Corrupt)
+        return io
     }
 
     @Test
-    fun tamperSuperblocksReturnsCorrupt() {
-        val file = File.createTempFile("vault", ".tmp")
-        file.deleteOnExit()
+    fun tamperHeaderAndSuperblocksReturnCorrupt() {
+        val pass = "тестовая фраза".toCharArray()
+        val io1 = initContainer(pass)
+        val c0 = io1.readChunk(0).also { it[10] = (it[10].toInt() xor 0x01).toByte() }
+        io1.writeChunk(0, c0)
+        assertTrue(Vault.open(pass, io1, fastKdf, xorAead, FixedRandom(1L)) is Vault.OpenResult.Corrupt)
 
-        val password = "password".toByteArray()
-        val randomSource = object : RandomSource {
-            override fun bytes(len: Int): ByteArray = ByteArray(len) { 0x42 }
-        }
+        val io2 = initContainer(pass)
+        val c0Sb = io2.readChunk(0).also { it[Constants.SB_A_AT + 12] = (it[Constants.SB_A_AT + 12].toInt() xor 0xFF).toByte() }
+        val hb = c0Sb.copyOf(Constants.HEADER).also { Vault.writeHeaderCrc(it) }
+        System.arraycopy(hb, 0, c0Sb, 0, Constants.HEADER)
+        io2.writeChunk(0, c0Sb)
+        assertTrue(Vault.open(pass, io2, fastKdf, xorAead, FixedRandom(2L)) is Vault.OpenResult.Corrupt)
+    }
 
-        Vault.create(file, password, randomSource)
+    @Test
+    fun commitRoundTripOutOfSpaceAndChunkTamper() {
+        val pass = "тестовая фраза".toCharArray()
+        val io = initContainer(pass, totalChunks = 6) // 0=hdr, 1..2=idx, 3..5=3 свободных чанка
+        val ok = Vault.open(pass, io, fastKdf, xorAead, FixedRandom(3L)) as Vault.OpenResult.Ok
 
-        // Записываем данные в суперблоки
-        val io = InMemoryChunkIO(file)
+        // OutOfSpace до первой записи: нужно 2 (данные) + 2 (новый индекс) = 4 чанка, а свободно только 3
+        val bigData = ByteArray(Constants.CHUNK + 100) { 0x2A }
+        assertTrue(ok.session.commit(listOf(CommitFile("big.txt", 1, bigData, 1000L))) is CommitResult.OutOfSpace)
+        assertEquals(1L, ok.session.seq)
+
+        // Валидный коммит на 1 чанк данных + 2 чанка индекса = 3 чанка
+        val msg = "Привет, Aegis Vault!".toByteArray(Charsets.UTF_8)
+        val res = ok.session.commit(listOf(CommitFile("note.md", 2, msg, 2000L)))
+        assertEquals(2L, (res as CommitResult.Ok).seq)
+        assertArrayEquals(msg, ok.session.readFile("note.md"))
+
+        // Переоткрытие читает новую версию, а порча чанка индекса даёт Corrupt
+        val reopened = Vault.open(pass, io, fastKdf, xorAead, FixedRandom(4L)) as Vault.OpenResult.Ok
+        assertEquals(2L, reopened.seq)
+        assertArrayEquals(msg, reopened.session.readFile("note.md"))
+
         val c0 = io.readChunk(0)
-        val sbABytes = ByteArray(Constants.CHUNK) { 0x42 }
-        val sbBBytes = ByteArray(Constants.CHUNK) { 0x43 }
-
-        // Записываем суперблоки
-        io.writeChunk(Constants.SB_A_AT / Constants.CHUNK, sbABytes)
-        io.writeChunk(Constants.SB_B_AT / Constants.CHUNK, sbBBytes)
-
-        // Инвертируем один байт в обоих суперблоках
-        c0[10] = (c0[10].toInt() xor 0x01).toByte()
-        c0[15] = (c0[15].toInt() xor 0x01).toByte()
-        io.writeChunk(0, c0)
-
-        val kdf = object : Argon2 {
-            override fun derive(pass: CharArray, salt: ByteArray, params: Argon2Params): ByteArray =
-                "derived_key".toByteArray()
-        }
-        val aead = object : Aead {
-            override fun verify(key: ByteArray, nonce: ByteArray, data: ByteArray, aad: ByteArray): Boolean = true
-            override fun openOrNull(key: ByteArray, nonce: ByteArray, data: ByteArray, aad: ByteArray): ByteArray? = data
-        }
-
-        val res = Vault.open(password.decodeToString().toCharArray(), io, kdf, aead)
-        assertTrue(res is Vault.OpenResult.Corrupt)
-    }
-
-    @Test
-    fun tamperChunkReturnsCorrupt() {
-        val file = File.createTempFile("vault", ".tmp")
-        file.deleteOnExit()
-
-        val password = "password".toByteArray()
-        val randomSource = object : RandomSource {
-            override fun bytes(len: Int): ByteArray = ByteArray(len) { 0x42 }
-        }
-
-        Vault.create(file, password, randomSource)
-
-        // Записываем данные в чанки
-        val io = InMemoryChunkIO(file)
-        val indexAt = Constants.HEADER + 1024
-        val chunkData = ByteArray(Constants.CHUNK) { 0x42 }
-        io.writeChunk(indexAt / Constants.CHUNK, chunkData)
-
-        // Инвертируем один байт в зашифрованном чанке индекса
-        val c1 = io.readChunk(1)
-        c1[0] = (c1[0].toInt() xor 0x01).toByte()
-        io.writeChunk(1, c1)
-
-        val kdf = object : Argon2 {
-            override fun derive(pass: CharArray, salt: ByteArray, params: Argon2Params): ByteArray =
-                "derived_key".toByteArray()
-        }
-        val aead = object : Aead {
-            override fun verify(key: ByteArray, nonce: ByteArray, data: ByteArray, aad: ByteArray): Boolean = false
-            override fun openOrNull(key: ByteArray, nonce: ByteArray, data: ByteArray, aad: ByteArray): ByteArray? = null
-        }
-
-        val res = Vault.open(password.decodeToString().toCharArray(), io, kdf, aead)
-        assertTrue(res is Vault.OpenResult.Corrupt)
-    }
-}
-
-// Тестовые реализации из UnlockTest.kt
-internal class InMemoryChunkIO(private val file: File) : ChunkIO {
-    private val chunks = mutableMapOf<Int, ByteArray>()
-
-    override fun readChunk(index: Int): ByteArray {
-        return chunks[index] ?: ByteArray(Constants.CHUNK)
-    }
-
-    override fun writeChunk(index: Int, data: ByteArray) {
-        chunks[index] = data
-    }
-
-    override fun size(): Long {
-        return chunks.size * Constants.CHUNK.toLong()
-    }
-
-    override fun fsync() {}
-}
-
-internal interface ChunkIO {
-    fun readChunk(index: Int): ByteArray
-    fun writeChunk(index: Int, data: ByteArray)
-    fun size(): Long
-    fun fsync()
-}
-
-internal interface Aead {
-    fun verify(key: ByteArray, nonce: ByteArray, data: ByteArray, aad: ByteArray): Boolean
-    fun openOrNull(key: ByteArray, nonce: ByteArray, data: ByteArray, aad: ByteArray): ByteArray?
-}
-
-internal interface Argon2 {
-    fun derive(pass: CharArray, salt: ByteArray, params: Argon2Params): ByteArray
-}
-
-internal interface RandomSource {
-    fun bytes(len: Int): ByteArray
-}
-
-internal data class Argon2Params(
-    val mKib: Int,
-    val t: Int,
-    val p: Int
-)
-
-internal object Constants {
-    const val MAGIC = "AEGSS"
-    const val VERSION = 1
-    const val HEADER = 4096
-    const val CHUNK = 65536
-    const val CRC_AT = 20
-    const val SLOT_COUNT = 8
-    const val SB_A_AT = 1 * CHUNK
-    const val SB_B_AT = 2 * CHUNK
-    val BUCKETS_MIB = intArrayOf(1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024)
-}
-
-internal data class Header(
-    val magic: ByteArray,
-    val version: Int,
-    val geomHash: ByteArray,
-    val salt: ByteArray,
-    val argon2Params: Argon2Params,
-    val encryptedKey: ByteArray
-) {
-    fun toBytes(): ByteArray {
-        // Простая имитация сериализации заголовка
-        val result = ByteArray(Constants.HEADER)
-        System.arraycopy(magic, 0, result, 0, magic.size)
-        result[16] = version.toByte()
-        System.arraycopy(salt, 0, result, 24, salt.size)
-        // Пропускаем другие поля для упрощения
-        return result
-    }
-
-    companion object {
-        fun fromBytes(bytes: ByteArray): Header {
-            val magic = bytes.copyOfRange(0, 5)
-            val version = bytes[16].toInt()
-            val salt = bytes.copyOfRange(24, 40)
-            val argon2Params = Argon2Params(mKib = 1024, t = 2, p = 1)
-            val encryptedKey = ByteArray(32) { 0 }
-            return Header(magic, version, ByteArray(32) { 0 }, salt, argon2Params, encryptedKey)
-        }
-
-        fun calculateGeomHash(headerBytes: ByteArray): ByteArray {
-            // Простая имитация вычисления хэша
-            val hash = ByteArray(32) { 0x42 }
-            return hash
-        }
+        val sbB = Superblock.fromBytesOrNull(c0.copyOfRange(Constants.SB_B_AT, Constants.SB_B_AT + Constants.SB_SIZE))!!
+        io.writeChunk(sbB.indexAt, io.readChunk(sbB.indexAt).also { it[0] = (it[0].toInt() xor 0x01).toByte() })
+        assertTrue(Vault.open(pass, io, fastKdf, xorAead, FixedRandom(5L)) is Vault.OpenResult.Corrupt)
     }
 }

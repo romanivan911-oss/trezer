@@ -22,15 +22,16 @@ class GoldenHeaderTest {
         val parsed = Header.fromBytes(headerBytes)
         assertEquals(Constants.VERSION, parsed.version)
         assertArrayEquals(baseHeader.salt, parsed.salt)
-
-        // Заморозка стабильности сериализации
         assertArrayEquals(headerBytes, parsed.toBytes())
 
-        // geomHash имеет фиксированную длину 32 байта (SHA-256) и не меняется при правке слотов
+        // geomHash покрывает [0..24) и [88..128), но НЕ покрывает слоты [128..640) и суперблоки [1024..2048)
         val geomHash = Header.calculateGeomHash(headerBytes)
         assertEquals(32, geomHash.size)
 
-        val changedSlotBytes = baseHeader.copy(encryptedKey = ByteArray(32) { 0x7F }).toBytes()
-        assertArrayEquals(geomHash, Header.calculateGeomHash(changedSlotBytes))
+        val withSlotAndSb = headerBytes.copyOf().also {
+            for (i in 128 until 640) it[i] = 0x5A.toByte()
+            for (i in 1024 until 2048) it[i] = 0x3C.toByte()
+        }
+        assertArrayEquals(geomHash, Header.calculateGeomHash(withSlotAndSb))
     }
 }
