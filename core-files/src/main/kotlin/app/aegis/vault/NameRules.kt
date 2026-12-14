@@ -2,7 +2,7 @@
 
 import java.nio.charset.StandardCharsets
 
-internal object NameRules {
+object NameRules {
     private const val MAX_NAME_LENGTH = 255
 
     fun validate(name: String) {
