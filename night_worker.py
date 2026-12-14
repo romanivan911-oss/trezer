@@ -44,10 +44,14 @@ def run_aider(target_files, read_files, prompt):
     for rf in read_files:
         if Path(rf).exists():
             cmd.extend(["--read", str(rf)])
-    res = subprocess.run(cmd, timeout=180, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    with LOG_FILE.open("a", encoding="utf-8") as f:
-        f.write(res.stdout + "\n" + res.stderr + "\n")
-    return res.returncode == 0
+    try:
+        res = subprocess.run(cmd, timeout=240, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        with LOG_FILE.open("a", encoding="utf-8") as f:
+            f.write(res.stdout + "\n" + res.stderr + "\n")
+        return res.returncode == 0
+    except subprocess.TimeoutExpired:
+        log("ТТ (240с): модель не успела ответить, пропускаем шаг.")
+        return False
 
 def clean_fences(file_path):
     tp = Path(file_path)
