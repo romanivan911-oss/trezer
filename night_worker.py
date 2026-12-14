@@ -150,7 +150,7 @@ while done < MAX_STEPS:
         if head_before != head_after:
             subprocess.run(["git", "reset", "--hard", head_before, "--quiet"], check=False)
         elif created_new and target_files:
-            Path(target_files).unlink(missing_ok=True)
+            Path(target_files[0]).unlink(missing_ok=True)
         lines[idx] = "- [!] " + step
         log(f" [!]: {step}")
 
