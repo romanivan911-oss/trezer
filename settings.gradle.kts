@@ -6,3 +6,4 @@ include(
     ":core-search"
 )
 include(":platform-vault")
+include(":platform-keyboard")
