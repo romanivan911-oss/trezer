@@ -38,14 +38,14 @@ def run_aider(target_files, read_files, prompt):
         "--openai-api-key", "local",
         "--model", "openai/Qwen3-Coder-30B-A3B",
         "--edit-format", "whole",
-        "--no-pretty", "--no-show-model-warnings", "--no-show-release-notes",
+        "--no-pretty", "--map-tokens", "512", "--no-show-model-warnings", "--no-show-release-notes",
         "--yes-always", "--message", prompt
     ]
     for rf in read_files:
         if Path(rf).exists():
             cmd.extend(["--read", str(rf)])
     try:
-        res = subprocess.run(cmd, timeout=240, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        res = subprocess.run(cmd, timeout=480, capture_output=True, text=True, encoding="utf-8", errors="replace")
         with LOG_FILE.open("a", encoding="utf-8") as f:
             f.write(res.stdout + "\n" + res.stderr + "\n")
         return res.returncode == 0
@@ -98,13 +98,15 @@ while done < MAX_STEPS:
             created_new = True
         target_files.append(str(p))
 
-    read_context = [CHEATSHEET, MAP_FILE]
+    read_context = [CHEATSHEET]
     if target_files:
         mod_root = Path(target_files[0]).parts[0]
         if Path(mod_root).exists():
-            for existing_kt in Path(mod_root).rglob("*.kt"):
-                if str(existing_kt) != target_files[0]:
-                    read_context.append(existing_kt)
+            peers = [
+                f for f in Path(mod_root).rglob("*.kt")
+                if str(f) != target_files[0] and f.name != "Mnemonic.kt" and not f.name.endswith("Test.kt")
+            ]
+            read_context.extend(peers[:4])
 
     head_before = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 
