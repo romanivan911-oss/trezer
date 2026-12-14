@@ -43,6 +43,7 @@ dependencies {
     implementation(project(":core-search"))
     implementation(project(":platform-vault"))
     implementation(project(":platform-keyboard"))
+    implementation(project(":platform-llm"))
     implementation(project(":feature-onboarding"))
     implementation(project(":feature-unlock"))
     implementation(project(":feature-files"))

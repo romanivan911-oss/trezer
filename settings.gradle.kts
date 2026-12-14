@@ -22,6 +22,7 @@ include(
 )
 include(":platform-vault")
 include(":platform-keyboard")
+include(":platform-llm")
 include(":feature-onboarding")
 include(":feature-unlock")
 include(":feature-files")
