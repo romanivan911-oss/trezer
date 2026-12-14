@@ -39,4 +39,3 @@ class Argon2id : Kdf {
         p: Int
     ): ByteArray
 }
-```

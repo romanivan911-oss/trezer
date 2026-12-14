@@ -69,7 +69,7 @@ while done < MAX_STEPS:
     idx, step = -1, ""
     for i, line in enumerate(lines):
         if line.startswith("- [ ] "):
-            cand = line[6:].strip()
+            cand = line[6:].replace("\x00", "").strip()
             if not re.search(r"(^Шаг (1|119):|wordlist_ru\.txt|Я Т|роверить вручную|америть)", cand):
                 idx, step = i, cand
                 break
