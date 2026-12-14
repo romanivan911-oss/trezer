@@ -1,6 +1,6 @@
 package app.aegis.vault
 
-internal object Garbage {
+object Garbage {
     fun fillFreeChunk(
         index: Int,
         dek: ByteArray,

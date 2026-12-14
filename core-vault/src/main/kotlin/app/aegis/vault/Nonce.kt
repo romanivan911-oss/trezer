@@ -1,6 +1,6 @@
 package app.aegis.vault
 
-internal object Nonce {
+object Nonce {
     fun chunkAad(geomHash: ByteArray, index: Long): ByteArray {
         val result = ByteArray(32 + 8) // geomHash (32 байта) + index (8 байт)
         

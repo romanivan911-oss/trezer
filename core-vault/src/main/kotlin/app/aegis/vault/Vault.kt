@@ -6,7 +6,7 @@ import java.nio.file.Files
 import java.nio.file.Paths
 import java.util.zip.CRC32
 
-internal object Vault {
+object Vault {
     fun create(
         file: File,
         password: ByteArray,
@@ -225,7 +225,7 @@ internal object Vault {
     }
 }
 
-internal class VaultSession(
+class VaultSession(
     private val io: ChunkIO,
     private val header: Header,
     private val dek: ByteArray,

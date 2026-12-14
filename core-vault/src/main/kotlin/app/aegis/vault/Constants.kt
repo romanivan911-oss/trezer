@@ -1,6 +1,6 @@
 package app.aegis.vault
 
-internal object Constants {
+object Constants {
     const val MAGIC = "AEGS"
     const val VERSION = 2
     const val CHUNK = 65_536

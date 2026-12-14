@@ -2,7 +2,7 @@ package app.aegis.vault
 
 import java.security.MessageDigest
 
-internal data class Header(
+data class Header(
     val magic: ByteArray,
     val version: Int,
     val geomHash: ByteArray,
