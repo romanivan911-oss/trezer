@@ -6,12 +6,11 @@ import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import app.aegis.vault.nav.StartRoute
 import app.aegis.vault.nav.StartRouteResolver
 import java.io.File
@@ -58,6 +57,8 @@ private fun AegisRootScaffold(
 ) {
     var route by remember { mutableStateOf(initialRoute) }
     var lockState by remember { mutableStateOf(lockController.currentState()) }
+    var staleBanner by remember { mutableStateOf(false) }
+    var openDoc by remember { mutableStateOf<VaultFileItem?>(null) }
 
     LaunchedEffect(lockState) {
         while (lockState != LockState.CryptoLocked) {
@@ -83,23 +84,20 @@ private fun AegisRootScaffold(
         }
         StartRoute.Unlock -> {
             val io = remember(vaultFile) { FileChannelIO(vaultFile.toPath()) }
-            val unlockCoordinator = remember(io) {
-                UnlockCoordinator(io = io, kdf = Argon2id(), aead = XChaCha20Poly1305())
-            }
+            val unlockCoordinator = remember(io) { UnlockCoordinator(io = io, kdf = Argon2id(), aead = XChaCha20Poly1305()) }
             when (lockState) {
                 LockState.CryptoLocked -> {
+                    openDoc = null
                     UnlockScreen(
                         coordinator = unlockCoordinator,
                         onWipeRequested = { onProgress ->
                             VaultWiper.wipe(
-                                io = io,
-                                aead = XChaCha20Poly1305(),
-                                random = Csprng(),
-                                onProgress = onProgress,
-                                onDeleteFile = { io.close(); vaultFile.delete() }
+                                io = io, aead = XChaCha20Poly1305(), random = Csprng(),
+                                onProgress = onProgress, onDeleteFile = { io.close(); vaultFile.delete() }
                             )
                         },
-                        onUnlocked = { session, _, _ ->
+                        onUnlocked = { session, _, stale ->
+                            staleBanner = stale
                             lockController.onSessionOpened(session, io, SystemClock.elapsedRealtime())
                             lockState = lockController.currentState()
                         }
@@ -109,28 +107,36 @@ private fun AegisRootScaffold(
                     val sessionPin = remember { "000000".toCharArray() }
                     ScreenPinLockOverlay(
                         expectedPin = sessionPin,
-                        onUnlocked = {
-                            lockController.onScreenPinVerified(SystemClock.elapsedRealtime())
-                            lockState = lockController.currentState()
-                        },
-                        onCryptoLock = {
-                            lockController.cryptoLock()
-                            lockState = lockController.currentState()
-                        }
+                        onUnlocked = { lockController.onScreenPinVerified(SystemClock.elapsedRealtime()); lockState = lockController.currentState() },
+                        onCryptoLock = { openDoc = null; lockController.cryptoLock(); lockState = lockController.currentState() }
                     )
                 }
                 LockState.Unlocked -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(24.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text("Хранилище открыто")
-                        Spacer(Modifier.height(16.dp))
-                        Button(onClick = {
-                            lockController.cryptoLock()
-                            lockState = lockController.currentState()
-                        }) { Text("Заблокировать") }
+                    val session = lockController.activeSession() ?: return
+                    val filesCoordinator = remember(session, staleBanner) { FilesCoordinator(session, io.size(), staleBanner) }
+                    val searchCoordinator = remember(session) { SearchCoordinator(session) }
+                    val currentDoc = openDoc
+                    if (currentDoc != null) {
+                        val initialText = remember(currentDoc.name) {
+                            val bytes = session.readFile(currentDoc.name) ?: ByteArray(0)
+                            try { Utf8.decode(bytes) } finally { bytes.fill(0) }
+                        }
+                        val editorCoordinator = remember(currentDoc.name) {
+                            EditorCoordinator(session, currentDoc.name, currentDoc.format, initialText)
+                        }
+                        EditorScreen(
+                            coordinator = editorCoordinator,
+                            onClose = { openDoc = null; searchCoordinator.rebuildIndex() },
+                            onUserActivity = { lockController.onUserActivity(SystemClock.elapsedRealtime()) }
+                        )
+                    } else {
+                        FilesScreen(
+                            filesCoordinator = filesCoordinator,
+                            searchCoordinator = searchCoordinator,
+                            onOpenDocument = { item -> openDoc = item },
+                            onLockVault = { openDoc = null; lockController.cryptoLock(); lockState = lockController.currentState() },
+                            onUserActivity = { lockController.onUserActivity(SystemClock.elapsedRealtime()) }
+                        )
                     }
                 }
             }
