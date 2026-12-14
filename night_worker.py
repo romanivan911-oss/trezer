@@ -44,7 +44,7 @@ def run_aider(target_files, read_files, prompt):
     for rf in read_files:
         if Path(rf).exists():
             cmd.extend(["--read", str(rf)])
-    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    res = subprocess.run(cmd, timeout=180, capture_output=True, text=True, encoding="utf-8", errors="replace")
     with LOG_FILE.open("a", encoding="utf-8") as f:
         f.write(res.stdout + "\n" + res.stderr + "\n")
     return res.returncode == 0
@@ -122,7 +122,7 @@ while done < MAX_STEPS:
         # ЯТЬЯ  1: Gradle test (по модулю или по всему проекту)
         gradle_task = "test"
         if target_files:
-            m_mod = re.match(r"^(core-[^\\/]+)[\\/]", target_files)
+            m_mod = re.match(r"^(core-[^\\/]+)[\\/]", target_files[0])
             if m_mod:
                 gradle_task = f":{m_mod.group(1)}:test"
 
