@@ -30,6 +30,8 @@ object Vault {
         data class Ok(val session: VaultSession, val seq: Long, val stale: Boolean = false) : OpenResult
         object NoLayer : OpenResult
         object Corrupt : OpenResult
+        object Wiped : OpenResult
+        object Duress : OpenResult
     }
 
     fun open(pass: CharArray, io: ChunkIO, kdf: Argon2, aead: Aead, random: RandomSource = Csprng(), expectedSeq: Long = 0L): OpenResult {
@@ -37,6 +39,7 @@ object Vault {
         if (c0.size < Constants.HEADER) return OpenResult.Corrupt
         val hb = c0.copyOfRange(0, Constants.HEADER)
         if (!verifyHeaderCrc(hb)) return OpenResult.Corrupt
+        if (VaultWiper.isWipedFlagSet(hb)) return OpenResult.Wiped
         val header = runCatching { Header.fromBytes(hb) }.getOrNull() ?: return OpenResult.Corrupt
         if (String(header.magic, Charsets.UTF_8) != Constants.MAGIC || header.version != Constants.VERSION) return OpenResult.Corrupt
 
@@ -47,7 +50,7 @@ object Vault {
             for (i in 0 until Constants.SLOT_COUNT) {
                 val off = 128 + i * Constants.SLOT_SIZE
                 val u = tryUnwrapSlot(hb.copyOfRange(off, off + Constants.SLOT_SIZE), kek, aead, header.geomHash, i)
-                if (u != null && foundSlot == null) { System.arraycopy(u, 0, dek, 0, 32); foundSlot = i }
+                if (u != null) { if (WipeMarker.isWipeMarker(u)) { u.fill(0); dek.fill(0); return OpenResult.Duress }; if (foundSlot == null) { System.arraycopy(u, 0, dek, 0, 32); foundSlot = i } }
                 u?.fill(0)
             }
         } finally { kek.fill(0) }
