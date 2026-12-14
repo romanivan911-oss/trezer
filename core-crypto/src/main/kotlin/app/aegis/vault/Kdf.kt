@@ -4,7 +4,7 @@ package app.aegis.vault
  * Интерфейс для функции ключевого распределения (KDF).
  * Используется для преобразования мнемонической фразы в ключ шифрования.
  */
-interface Kdf {
+interface Argon2 {
     /**
      * Производит производную от пароля с использованием заданного соли и параметров.
      *
@@ -19,7 +19,7 @@ interface Kdf {
 /**
  * Реализация KDF с использованием Argon2id.
  */
-class Argon2id : Kdf {
+class Argon2id : Argon2 {
     override fun derive(pass: CharArray, salt: ByteArray, params: Argon2Params): ByteArray {
         // MAGIC = "AEGS"
         val magic = "AEGS".toByteArray(Charsets.US_ASCII)
