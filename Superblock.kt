@@ -13,25 +13,24 @@ internal data class Superblock(
     val crc32: Int
 ) {
     companion object {
-        private const val BITMAP_HASH_LENGTH = 32
-        private const val RESERVED_LENGTH = 476
-        private const val SUPERBLOCK_SIZE = 512
-
+        private const val SIZE = 512
+        private const val BITMAP_HASH_SIZE = 32
+        private const val RESERVED_SIZE = 476
+        
         fun fromBytes(bytes: ByteArray): Superblock {
-            require(bytes.size >= SUPERBLOCK_SIZE) { "Superblock must be at least $SUPERBLOCK_SIZE bytes" }
+            require(bytes.size >= SIZE) { "Superblock must be at least $SIZE bytes" }
             
-            val buffer = ByteBuffer.wrap(bytes)
-            buffer.order(ByteOrder.LITTLE_ENDIAN)
+            val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
             
             val seq = buffer.long
             val indexAt = buffer.long
             val indexLen = buffer.int
             val fileCount = buffer.int
             
-            val bitmapHash = ByteArray(BITMAP_HASH_LENGTH)
+            val bitmapHash = ByteArray(BITMAP_HASH_SIZE)
             buffer.get(bitmapHash)
             
-            val reserved = ByteArray(RESERVED_LENGTH)
+            val reserved = ByteArray(RESERVED_SIZE)
             buffer.get(reserved)
             
             val crc32 = buffer.int
@@ -40,9 +39,8 @@ internal data class Superblock(
         }
         
         fun toBytes(superblock: Superblock): ByteArray {
-            val result = ByteArray(SUPERBLOCK_SIZE)
-            val buffer = ByteBuffer.wrap(result)
-            buffer.order(ByteOrder.LITTLE_ENDIAN)
+            val result = ByteArray(SIZE)
+            val buffer = ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN)
             
             buffer.putLong(superblock.seq)
             buffer.putLong(superblock.indexAt)
@@ -54,9 +52,5 @@ internal data class Superblock(
             
             return result
         }
-    }
-    
-    fun toBytes(): ByteArray {
-        return Superblock.toBytes(this)
     }
 }
