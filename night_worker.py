@@ -82,6 +82,7 @@ while done < MAX_STEPS:
     m_file = re.search(r"`?([A-Za-z0-9_./-]+\.(?:kt|kts|xml|sh))`?", step)
     if m_file:
         raw = m_file.group(1)
+        if raw.startswith("pp/"): raw = "a" + raw
         if "/src/test/" in raw:
             resolved = raw.replace("/src/test/.../", "/src/test/kotlin/app/aegis/vault/")
         else:
@@ -112,7 +113,7 @@ while done < MAX_STEPS:
 
     ok_aider = run_aider(target_files, read_context, prompt)
     if target_files:
-        clean_fences(target_files)
+        clean_fences(target_files[0])
 
     head_after = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     passed = False
