@@ -195,5 +195,41 @@ internal object Mnemonic {
 
         return result.toString().toCharArray()
     }
+
+    /**
+     * Приводит мнемоническую фразу к нижнему регистру, схлопывает пробелы.
+     * Не использует Unicode-нормализацию.
+     *
+     * @param input входная мнемоническая фраза
+     * @return нормализованная мнемоническая фраза
+     */
+    fun normalize(input: CharArray): CharArray {
+        // Сначала создаем буфер для результата, предполагая максимальный размер
+        val buffer = CharArray(input.size * 2) // Максимальный возможный размер при схлопывании пробелов
+        var writeIndex = 0
+        
+        var i = 0
+        while (i < input.size) {
+            val c = input[i]
+            
+            // Приводим к нижнему регистру
+            val lowerC = if (c.isUpperCase()) c.lowercaseChar() else c
+            
+            // Если это пробел, проверяем, не предшествует ли ему другой пробел
+            if (lowerC == ' ') {
+                // Добавляем пробел только если он не идёт подряд с другим пробелом
+                if (writeIndex > 0 && buffer[writeIndex - 1] != ' ') {
+                    buffer[writeIndex++] = lowerC
+                }
+            } else {
+                buffer[writeIndex++] = lowerC
+            }
+            
+            i++
+        }
+        
+        // Обрезаем буфер до фактической длины и возвращаем как массив символов
+        return buffer.copyOfRange(0, writeIndex)
+    }
 }
 ```
