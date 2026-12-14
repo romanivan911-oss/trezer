@@ -79,7 +79,7 @@ while done < MAX_STEPS:
 
     target_files = []
     created_new = False
-    m_file = re.search(r"`([^`]+\.(kt|kts|xml|sh))`", step)
+    m_file = re.search(r"`?([A-Za-z0-9_./-]+\.(?:kt|kts|xml|sh))`?", step)
     if m_file:
         raw = m_file.group(1)
         if "/src/test/" in raw:
