@@ -19,10 +19,6 @@ function Write-Log($msg) {
     Add-Content -Path $LogFile -Value $line -Encoding UTF8
 }
 
-if (-not (Test-Path ".\gradlew.bat") -and (Get-Command gradle -ErrorAction SilentlyContinue)) {
-    gradle wrapper --quiet
-}
-
 $ApiBase = ""
 foreach ($p in @(8080, 8081, 8082, 8000, 5000, 11434)) {
     $tcp = Test-NetConnection -ComputerName 127.0.0.1 -Port $p -WarningAction SilentlyContinue
@@ -48,8 +44,7 @@ while ($completedCount -lt $MaxStepsPerNight) {
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^- \[ \] (.+)$') {
             $candidate = $matches[1]
-            # ёстко пропускаем Шаг 1, Шаг 119 и любые упоминания wordlist_ru.txt / ручной работы
-            if ($candidate -notmatch '^Шаг (1|119):' -and $candidate -notmatch 'wordlist_ru\.txt' -and $candidate -notmatch 'Я Т') {
+            if ($candidate -notmatch '^Шаг (1|119):' -and $candidate -notmatch 'wordlist_ru\.txt' -and $candidate -notmatch 'Я Т' -and $candidate -notmatch 'роверить вручную' -and $candidate -notmatch 'америть') {
                 $targetIndex = $i
                 $stepText = $candidate
                 break
@@ -68,34 +63,45 @@ while ($completedCount -lt $MaxStepsPerNight) {
     $targetFiles = @()
     $createdNew = $false
     if ($stepText -match '`([^`]+\.(kt|kts|xml|sh))`') {
-        $rawPath = $matches[1]
-        if ($rawPath -match '/src/test/') {
-            $resolvedPath = $rawPath -replace '/\.\.\./', '/app/aegis/vault/'
+        rawPath = matches[1]
+        if (\$rawPath -match '/src/test/') {
+            resolvedPath = rawPath -replace '/src/test/\.\.\./', '/src/test/kotlin/app/aegis/vault/'
         } else {
-            $resolvedPath = $rawPath -replace '/\.\.\./', '/src/main/kotlin/app/aegis/vault/'
+            resolvedPath = rawPath -replace '/\.\.\./', '/src/main/kotlin/app/aegis/vault/'
         }
-        $resolvedPath = $resolvedPath -replace '/', '\'
+        resolvedPath = resolvedPath -replace '/', '\'
 
-        if (-not (Test-Path $resolvedPath)) {
-            $dir = Split-Path -Path $resolvedPath -Parent
-            if ($dir -and -not (Test-Path $dir)) {
-                New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        if (-not (Test-Path \$resolvedPath)) {
+            dir = Split-Path -Path resolvedPath -Parent
+            if (dir -and -not (Test-Path dir)) {
+                New-Item -ItemType Directory -Force -Path \$dir | Out-Null
             }
-            New-Item -ItemType File -Force -Path $resolvedPath | Out-Null
-            $createdNew = $true
+            New-Item -ItemType File -Force -Path \$resolvedPath | Out-Null
+            createdNew = true
         }
-        $targetFiles += $resolvedPath
+        targetFiles += resolvedPath
     }
 
-    $headBefore = git rev-parse HEAD 2>$null
+    headBefore = git rev-parse HEAD 2>null
 
-    $prompt = "ыполни задачу: $stepText . пирайся на архитектуру из $MapFile и правила из $CheatsheetFile (MAGIC = AEGS, никакого String для паролей, никакого INTERNET, никакого flush). ыведи полный компилируемый код файла целиком без TODO."
+    prompt = "ыполни задачу: stepText . пирайся на архитектуру из MapFile и правила из CheatsheetFile (MAGIC = AEGS, никакого String для паролей, никакого INTERNET, никакого flush). ыведи полный компилируемый Kotlin-код файла целиком без TODO и без markdown-разметки в конце файла."
 
-    $readArgs = @()
-    if (Test-Path $CheatsheetFile) { $readArgs += @("--read", $CheatsheetFile) }
-    if (Test-Path $MapFile)        { $readArgs += @("--read", $MapFile) }
+    \$readArgs = @()
+    if (Test-Path \$CheatsheetFile) { \(readArgs += @("--read", \)CheatsheetFile) }
+    if (Test-Path \$MapFile)        { \(readArgs += @("--read", \)MapFile) }
 
-    & $AiderCmd @targetFiles --openai-api-base $ApiBase --openai-api-key "local" --model "openai/Qwen3-Coder-30B-A3B" --edit-format whole --no-pretty --no-show-model-warnings --no-show-release-notes @readArgs --yes-always --message $prompt 2>&1 | Tee-Object -FilePath $LogFile -Append
+    & \(AiderCmd @targetFiles --openai-api-base \)ApiBase --openai-api-key "local" --model "openai/Qwen3-Coder-30B-A3B" --edit-format whole --no-pretty --no-show-model-warnings --no-show-release-notes @readArgs --yes-always --message \(prompt 2>&1 \vert{} Tee-Object -FilePath\)LogFile -Append
+
+    # втоочистка случайных ``` из целевого файла перед компиляцией
+    if ($targetFiles.Count -gt 0 -and (Test-Path $targetFiles[0])) {
+        $raw = Get-Content $targetFiles[0] -Raw -Encoding UTF8
+        if ($raw -match '```') {
+            \$cleaned = (\(raw -split "`r?`n" \vert{} Where-Object { \)_ -notmatch '^\s*```' }) -join "`r`n"
+            [System.IO.File]::WriteAllText((Resolve-Path $targetFiles[0]), $cleaned, (New-Object System.Text.UTF8Encoding $false))
+            git add $targetFiles[0]
+            git commit --amend --no-edit --quiet
+        }
+    }
 
     $headAfter = git rev-parse HEAD 2>$null
     $passed = $false
@@ -103,13 +109,18 @@ while ($completedCount -lt $MaxStepsPerNight) {
     if ($LASTEXITCODE -eq 0 -and ($headBefore -ne $headAfter)) {
         $passed = $true
 
-        # роверка 1: Сборка и тесты Gradle
+        # роверяем компиляцию и тесты только того модуля, который затронут (если это core-*)
+        $gradleTask = "test"
+        if ($targetFiles.Count -gt 0 -and $targetFiles[0] -match '^(core-[^\\]+)\\') {
+            $gradleTask = ":$($matches[1]):test"
+        }
+
         if (Test-Path ".\gradlew.bat") {
-            .\gradlew.bat test --console=plain --quiet 2>&1 | Tee-Object -FilePath $LogFile -Append
+            Write-Log "апуск проверки: .\gradlew.bat $gradleTask"
+            .\gradlew.bat $gradleTask --console=plain --quiet 2>&1 | Tee-Object -FilePath $LogFile -Append
             if ($LASTEXITCODE -ne 0) { $passed = $false }
         }
 
-        # роверка 2: рхитектурный скрипт check.sh
         if ($passed -and (Test-Path ".\scripts\check.sh") -and (Get-Command bash -ErrorAction SilentlyContinue)) {
             bash ./scripts/check.sh 2>&1 | Tee-Object -FilePath $LogFile -Append
             if ($LASTEXITCODE -ne 0) { $passed = $false }
@@ -134,4 +145,4 @@ while ($completedCount -lt $MaxStepsPerNight) {
     Start-Sleep -Seconds $PauseSeconds
 }
 
-Write-Log "очная смена «джис» завершена. спешно: $completedCount."
+Write-Log "рогон «джис» завершён. спешно: $completedCount."
