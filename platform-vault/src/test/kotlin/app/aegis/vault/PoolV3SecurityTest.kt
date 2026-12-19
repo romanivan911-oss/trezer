@@ -244,6 +244,17 @@ class PoolV3SecurityTest {
             val r3 = storage.openOrDuress(w3)
             assertTrue(r3.outcome is UnlockOutcome.Opened, "3-й контейнер должен открываться")
             (r3.outcome as UnlockOutcome.Opened).session.close(); r3.io?.close()
+
+            // 4-й контейнер должен молча перезаписать 2-й, оставив 3-й живым
+            val w4 = listOf("четвертый", "контейнер", "вытесняет", "второй", "по", "очереди", "строго").map { it.toCharArray() }
+            storage.createVault(w4)
+            assertTrue(storage.openOrDuress(w2).outcome is UnlockOutcome.InvalidPhrase, "2-й контейнер должен быть вытеснен 4-м")
+            val r3b = storage.openOrDuress(w3)
+            assertTrue(r3b.outcome is UnlockOutcome.Opened, "3-й контейнер должен оставаться доступным")
+            (r3b.outcome as UnlockOutcome.Opened).session.close(); r3b.io?.close()
+            val r4 = storage.openOrDuress(w4)
+            assertTrue(r4.outcome is UnlockOutcome.Opened, "4-й контейнер должен открываться")
+            (r4.outcome as UnlockOutcome.Opened).session.close(); r4.io?.close()
         } finally { dir.deleteRecursively() }
     }
 }

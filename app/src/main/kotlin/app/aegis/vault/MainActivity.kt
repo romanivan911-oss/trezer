@@ -62,7 +62,12 @@ class MainActivity : ComponentActivity() {
         llmClient = pair.second
         whisperEngine = WhisperEngine(applicationContext)
         screenOffReceiver = lockController.registerScreenOffReceiver(this)
-        val storage = MultiVaultStorage(noBackupFilesDir, keyProvider = AndroidKeystorePoolKeyProvider())
+        val storage = MultiVaultStorage(noBackupFilesDir, keyProvider = AndroidKeystorePoolKeyProvider()).apply {
+            onDuressWipe = {
+                DiagnosticLog.wipeAll()
+                runCatching { applicationContext.deleteSharedPreferences("aegis_copy_state") }
+            }
+        }
         setContent {
             TrezerTheme {
                 var showSplash by remember { mutableStateOf(true) }
@@ -242,11 +247,13 @@ private fun AegisRootScaffold(
                         currentPin = CharArray(0),
                         onVerifyOldPin = { entered -> AppScreenLockHolder.getOrCreate().verify(entered) == ScreenLockVerifier.VerifyOutcome.Valid },
                         onSaveNewPin = { newPin ->
-                            if (AppScreenLockHolder.getOrCreate().setPin(newPin)) {
+                            val ok = AppScreenLockHolder.getOrCreate().setPin(newPin)
+                            if (ok) {
                                 val upd = vaultSettings.copy(pinCode = String(newPin))
                                 vaultSettings = upd; AppLockHolder.vaultSettings = upd
                                 appScope.launch(Dispatchers.IO) { session.saveSettings(upd) }
                             }
+                            ok
                         },
                         onChangePrimaryPhrase = { curWords, nextWords ->
                             val c = Mnemonic.joinWords(curWords); val n = Mnemonic.joinWords(nextWords)

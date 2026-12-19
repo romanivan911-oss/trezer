@@ -28,7 +28,7 @@ data class WhisperPresetUi(
 fun SecuritySettingsScreen(
     currentPin: CharArray,
     onVerifyOldPin: (CharArray) -> Boolean,
-    onSaveNewPin: (CharArray) -> Unit,
+    onSaveNewPin: (CharArray) -> Boolean,
     onChangePrimaryPhrase: suspend (currentPhrase: List<CharArray>, newPhrase: List<CharArray>) -> Boolean,
     onOpenSlots: () -> Unit,
     presets: List<WhisperPresetUi> = emptyList(),
@@ -53,8 +53,8 @@ fun SecuritySettingsScreen(
             1 -> PinChangeFlow(
                 onVerifyOldPin = onVerifyOldPin,
                 onSaveNewPin = { newPin ->
-                    onSaveNewPin(newPin)
-                    statusMsg = "6-значный PIN обновлён"
+                    val ok = onSaveNewPin(newPin)
+                    statusMsg = if (ok) "6-значный PIN обновлён" else "PIN не сохранён: выберите более сложную комбинацию"
                     mode = 0
                 },
                 onCancel = { mode = 0 }

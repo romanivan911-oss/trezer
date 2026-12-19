@@ -94,12 +94,21 @@ object DiagnosticLog {
         }
     }
 
+    @Synchronized
+    fun wipeAll() {
+        runCatching {
+            if (::directory.isInitialized && directory.exists()) directory.deleteRecursively()
+        }
+    }
+
     private fun writeLine(kind: String, payload: String) {
+        if (!isDebugBuild) return
         try {
+            if (!directory.exists()) directory.mkdirs()
             if (currentFile.exists() && currentFile.length() >= MAX_FILE_BYTES) rotate()
             val line = "${dateFormat.format(Date())}\t+${SystemClock.elapsedRealtime()}ms\tpid=${Process.myPid()}\t$kind\t$payload\n"
             FileOutputStream(currentFile, true).bufferedWriter(Charsets.UTF_8).use { it.append(line) }
-            if (isDebugBuild) android.util.Log.i("TrezerDiag", "$kind\t$payload")
+            android.util.Log.i("TrezerDiag", "$kind\t$payload")
             if (currentFile.length() > MAX_FILE_BYTES) rotate()
         } catch (_: Throwable) {}
     }

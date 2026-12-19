@@ -15,6 +15,8 @@ class MultiVaultStorage(
     val keyProvider: PoolKeyProvider = SoftwarePoolKeyProvider(ByteArray(32) { (it + 1).toByte() }),
     val slotMiB: Int = Constants.POOL_SLOT_MIB
 ) {
+    var onDuressWipe: (() -> Unit)? = null
+
     private val bgWipeExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "trezer-pool-wipe").also { it.isDaemon = true }
     }
@@ -284,13 +286,16 @@ class MultiVaultStorage(
                     Vault.OpenResult.Duress -> {
                         baseIo.writeChunk(0, random.bytes(Constants.CHUNK))
                         baseIo.fsync()
-                        rotateAllHeaders(skipIndex = idx)
+                        runCatching { onDuressWipe?.invoke() }
                         val totalChunks = (baseIo.size() / Constants.CHUNK).toInt().coerceAtLeast(1)
                         bgWipeExecutor.execute {
                             try {
                                 for (ci in 1 until totalChunks) baseIo.writeChunk(ci, random.bytes(Constants.CHUNK))
                                 baseIo.fsync()
-                            } finally { baseIo.close(); alignAllMtime() }
+                            } finally {
+                                baseIo.close()
+                                rotateAllHeaders(skipIndex = idx)
+                            }
                         }
                         return OpenAttempt(UnlockOutcome.InvalidPhrase, null, null)
                     }

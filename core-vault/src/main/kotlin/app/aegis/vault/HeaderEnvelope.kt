@@ -53,7 +53,7 @@ object HeaderEnvelope {
         ByteBuffer.allocate(AAD_PREFIX.size + 4).order(ByteOrder.LITTLE_ENDIAN).put(AAD_PREFIX).putInt(fileIndex).array()
 
     fun scrubUnusedZones(hb: ByteArray, random: RandomSource) {
-        System.arraycopy(random.bytes(16), 0, hb, 8, 16)
+        System.arraycopy(random.bytes(8), 0, hb, 8, 8)
         System.arraycopy(random.bytes(16), 0, hb, 112, 16)
         for (slotIdx in 0 until Constants.SLOT_COUNT) {
             val off = 128 + slotIdx * Constants.SLOT_SIZE
@@ -66,7 +66,6 @@ object HeaderEnvelope {
                 System.arraycopy(random.bytes(8), 0, hb, off + 120, 8)
             }
         }
-        System.arraycopy(random.bytes(640 - 640), 0, hb, 640, 0)
         System.arraycopy(random.bytes(384), 0, hb, 640, 384)
         System.arraycopy(random.bytes(Constants.CRC_AT - 2048), 0, hb, 2048, Constants.CRC_AT - 2048)
     }

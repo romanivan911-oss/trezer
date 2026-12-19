@@ -38,7 +38,7 @@ Java_app_aegis_vault_llm_GemmaNativeEngine_nativeLoadModel(JNIEnv* env, jobject,
     whisper_context_params cparams = whisper_context_default_params();
     cparams.use_gpu = false;
     cparams.flash_attn = false;
-    __android_log_print(ANDROID_LOG_INFO, "TrezerWhisper", "Init whisper from %s (%lld bytes)", path.c_str(), (long long)size);
+    __android_log_print(ANDROID_LOG_INFO, "TrezerWhisper", "Init whisper (%lld bytes)", (long long)size);
     whisper_context* w = whisper_init_from_file_with_params(path.c_str(), cparams);
     if (w == nullptr) { __android_log_print(ANDROID_LOG_ERROR, "TrezerWhisper", "whisper_init failed"); return -5; }
     __android_log_print(ANDROID_LOG_INFO, "TrezerWhisper", "Whisper ready!");
@@ -86,10 +86,18 @@ Java_app_aegis_vault_llm_GemmaNativeEngine_nativeTranscribePcm(JNIEnv* env, jobj
             }
         }
     }
-    std::fill(pcmf32.begin(), pcmf32.end(), 0.0f);
+    if (!pcmf32.empty()) {
+        volatile float* vp = pcmf32.data();
+        for (size_t i = 0; i < pcmf32.size(); ++i) vp[i] = 0.0f;
+    }
     while (!out.empty() && (out.front() == ' ' || out.front() == '\n')) out.erase(out.begin());
     while (!out.empty() && (out.back() == ' ' || out.back() == '\n')) out.pop_back();
-    return env->NewStringUTF(out.c_str());
+    jstring jres = env->NewStringUTF(out.c_str());
+    if (!out.empty()) {
+        volatile char* vo = &out[0];
+        for (size_t i = 0; i < out.size(); ++i) vo[i] = '\0';
+    }
+    return jres;
 }
 
 extern "C" JNIEXPORT void JNICALL
