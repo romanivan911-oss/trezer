@@ -22,15 +22,16 @@ whisper_context* g_ctx = nullptr;
 std::string g_model_path;
 int g_threads = 0;
 
-const bool kFlashAttn = true;
+static bool g_flash_attn = true;
 static int g_min_audio_ctx = 256;
-static int g_audio_ctx_pad = 16;
-static int g_max_tokens_cap = 128;
-static float g_temp_inc = 0.0f;
+static int g_max_audio_ctx = 1500;
+static int g_audio_ctx_pad = 24;
+static int g_max_tokens_cap = 384;
+static int g_best_of = 1;
+static float g_temp_inc = 0.2f;
 static float g_last_enc_ms = 0.0f;
 static int g_last_audio_ctx = 0;
 const int kOverrideThreads = 0;
-const int kMaxAudioCtx = 1500;
 const int kSampleRate = 16000;
 
 
@@ -103,30 +104,32 @@ bool trimSpeech(const std::vector<float>& in, std::vector<float>& out, int margi
     const int frames = n / frame;
     std::vector<float> rms(frames, 0.0f);
     float maxRms = 0.0f;
+    float maxPeak = 0.0f;
     for (int f = 0; f < frames; ++f) {
         const int pos = f * frame;
         double sum = 0.0;
         for (int i = 0; i < frame; ++i) {
-            const double v = in[pos + i];
-            sum += v * v;
+            const float a = std::fabs(in[pos + i]);
+            if (a > maxPeak) maxPeak = a;
+            sum += (double) a * (double) a;
         }
         rms[f] = (float) std::sqrt(sum / frame);
         if (rms[f] > maxRms) maxRms = rms[f];
     }
-    if (maxRms < 0.0004f) {
-        LOGI("trimSpeech: too quiet maxRms=%.6f", maxRms);
+    if (maxRms < 0.007f || maxPeak < 0.025f) {
         return false;
     }
 
-    const float thr = std::max(0.0004f, maxRms * 0.05f);
-    int firstFrame = -1, lastFrame = -1;
+    const float thr = std::max(0.006f, maxRms * 0.14f);
+    int firstFrame = -1, lastFrame = -1, activeFrames = 0;
     for (int f = 0; f < frames; ++f) {
         if (rms[f] >= thr) {
             if (firstFrame < 0) firstFrame = f;
             lastFrame = f;
+            ++activeFrames;
         }
     }
-    if (firstFrame < 0) return false;
+    if (firstFrame < 0 || activeFrames < 12) return false;
 
     const int margin = kSampleRate * marginMs / 1000;
     int s = firstFrame * frame - margin;
@@ -149,7 +152,7 @@ bool ensureContextLocked(const std::string& path, int* err) {
 
     whisper_context_params cp = whisper_context_default_params();
     cp.use_gpu = false;
-    cp.flash_attn = kFlashAttn;
+    cp.flash_attn = g_flash_attn;
 
     const long long t0 = nowMs();
     g_ctx = whisper_init_from_file_with_params(path.c_str(), cp);
@@ -222,6 +225,16 @@ Java_app_aegis_vault_whisper_TrezerWhisper_nativeFree(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_app_aegis_vault_whisper_TrezerWhisper_nativeSetDeviceProfile(
+        JNIEnv*, jclass, jint maxCtx, jint threads, jboolean flashAttn, jint bestOf) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_max_audio_ctx = std::max(256, std::min((int) maxCtx, 1500));
+    if (threads >= 1 && threads <= 8) g_threads = (int) threads;
+    g_flash_attn = (flashAttn == JNI_TRUE);
+    g_best_of = std::max(1, std::min((int) bestOf, 4));
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_app_aegis_vault_whisper_TrezerWhisper_nativeConfigure(
         JNIEnv*, jclass, jint minCtx, jint pad, jint maxTokensCap, jfloat tempInc) {
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -284,7 +297,7 @@ Java_app_aegis_vault_whisper_TrezerWhisper_nativeTranscribe(
     const long long tTrim = nowMs();
 
     const float sec = (float) speech.size() / (float) kSampleRate;
-    int audioCtx = std::min(kMaxAudioCtx, std::max(g_min_audio_ctx, (int) std::ceil(sec * 50.0f) + g_audio_ctx_pad));
+    int audioCtx = std::min(g_max_audio_ctx, std::max(g_min_audio_ctx, (int) std::ceil(sec * 50.0f) + g_audio_ctx_pad));
     const int threads = g_threads > 0 ? g_threads : detectBigCores();
 
     auto countCp = [](const std::string& u) {
@@ -314,8 +327,9 @@ Java_app_aegis_vault_whisper_TrezerWhisper_nativeTranscribe(
         p.n_threads = threads; p.language = "ru"; p.translate = false;
         p.no_context = true; p.no_timestamps = true; p.single_segment = false;
         p.suppress_blank = true; p.suppress_nst = true;
-        p.temperature = 0.0f; p.temperature_inc = g_temp_inc; p.entropy_thold = 2.4f; p.logprob_thold = -1.0f;
-        p.greedy.best_of = 1; p.max_tokens = std::min(g_max_tokens_cap, std::max(16, (int) std::ceil(sec * 8.0f) + 16)); p.no_speech_thold = 0.6f; p.audio_ctx = ctx;
+        p.initial_prompt = "Диктовка на русском языке. Текст со знаками препинания: точками, запятыми и заглавными буквами.";
+        p.temperature = 0.0f; p.temperature_inc = g_temp_inc; p.entropy_thold = 2.2f; p.logprob_thold = -0.85f;
+        p.greedy.best_of = g_best_of; p.max_tokens = std::min(g_max_tokens_cap, std::max(16, (int) std::ceil(sec * 8.0f) + 16)); p.no_speech_thold = 0.68f; p.audio_ctx = ctx;
         whisper_reset_timings(g_ctx);
         const long long t1 = nowMs();
         const int rc = whisper_full(g_ctx, p, speech.data(), (int) speech.size());
@@ -338,7 +352,15 @@ Java_app_aegis_vault_whisper_TrezerWhisper_nativeTranscribe(
     std::string text; int nSeg = 0, nTok = 0; long long ms = 0; float enc = 0, dec = 0, smp = 0;
     int rc = runOnce(audioCtx, text, nSeg, nTok, ms, enc, dec, smp);
     int cp = countCp(text);
-    bool loop = (rc == 0) && ((cp > sec * 24.0f + 32.0f) || hasRepeat(text));
+    auto isPhantomHallucination = [](const std::string& t) {
+        if (t.empty()) return false;
+        return t.find("Продолжение следует") != std::string::npos ||
+               t.find("Редактор субтитров") != std::string::npos ||
+               t.find("Субтитры сделал") != std::string::npos ||
+               t.find("Спасибо за просмотр") != std::string::npos ||
+               t.find("Подписывайтесь на канал") != std::string::npos;
+    };
+    bool loop = (rc == 0) && ((cp > sec * 32.0f + 48.0f) || hasRepeat(text) || isPhantomHallucination(text));
     LOGI("transcribe: ctx=%d full=%lldms loop=%d rc=%d", audioCtx, ms, loop ? 1 : 0, rc);
     if (loop && audioCtx < 256) {
         rc = runOnce(256, text, nSeg, nTok, ms, enc, dec, smp);

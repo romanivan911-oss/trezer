@@ -14,6 +14,7 @@ object TrezerWhisper {
 
     external fun nativeLoad(path: String): Int
     external fun nativeConfigure(minCtx: Int, pad: Int, maxTokensCap: Int, tempInc: Float)
+    external fun nativeSetDeviceProfile(maxCtx: Int, threads: Int, flashAttn: Boolean, bestOf: Int)
     external fun nativeLastEncMs(): Long
     external fun nativeLastAudioCtx(): Int
     external fun nativeTranscribe(pcm: ByteArray, sampleRate: Int): String
@@ -74,7 +75,11 @@ class WhisperEngine(private val context: Context) {
 
     private fun loadLocked(preset: WhisperPreset): Int {
         val f = WhisperModelStore.modelFile(context, preset)
-        TrezerWhisper.nativeConfigure(preset.minAudioCtx, preset.audioCtxPad, preset.maxTokensCap, 0.0f)
+        val prof = WhisperPresets.detect(context)
+        val effectiveMinCtx = preset.minAudioCtx.coerceAtMost(prof.maxAudioCtxCap)
+        val bestOf = if (prof.tier >= 3 && preset == WhisperPreset.MAX) 2 else 1
+        TrezerWhisper.nativeSetDeviceProfile(prof.maxAudioCtxCap, prof.recommendedThreads, prof.useFlashAttn, bestOf)
+        TrezerWhisper.nativeConfigure(effectiveMinCtx, preset.audioCtxPad, preset.maxTokensCap, 0.2f)
         val rc = runCatching { TrezerWhisper.nativeLoad(f.absolutePath) }.getOrElse { -2 }
         state = when (rc) {
             0 -> LlmEngineState.Ready
