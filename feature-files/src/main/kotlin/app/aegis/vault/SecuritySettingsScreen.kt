@@ -9,6 +9,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -104,8 +106,24 @@ fun SecuritySettingsScreen(
                 ) { Text("Дуресс-слот (фраза принуждения)", color = Color.White, fontWeight = FontWeight.Bold) }
 
                 Card(modifier = Modifier.fillMaxWidth()) {
+                    val clipboard = LocalClipboardManager.current
+                    var linkCopied by remember { mutableStateOf(false) }
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Распознавание речи", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+                        Text(
+                            "Скачать модели: https://huggingface.co",
+                            fontSize = 12.sp,
+                            color = TrezerColors.TextCaption
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString("https://huggingface.co"))
+                                linkCopied = true
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (linkCopied) "Ссылка скопирована" else "Скопировать ссылку на модели")
+                        }
                         presets.forEach { item ->
                             val isBusy = importingPresetId == item.id
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
