@@ -129,7 +129,7 @@ object Vault {
 
 class VaultSession(
     private val io: ChunkIO, private val hb: ByteArray, private val geomHash: ByteArray, private val baseNonce: ByteArray,
-    private val dek: ByteArray, private val aead: Aead, private val random: RandomSource, private val allocator: Allocator,
+    private val dek: ByteArray, private val aead: Aead, private val random: RandomSource, private var allocator: Allocator,
     private var currentIndex: VaultIndex, private var currentIndexChunks: List<Int>, var seq: Long, private var activeSbIsA: Boolean
 ) {
     companion object { private const val INDEX_CHUNKS = 2; private const val PLAIN_PER_CHUNK = Constants.CHUNK - 16 }
@@ -222,6 +222,7 @@ class VaultSession(
         allocator.free(obsolete, dek, geomHash, baseNonce, random, aead, io)
         fixate()
 
+        allocator = Allocator(io.size(), newIdx.usedChunks + newIdxChunks)
         currentIndex = newIdx; currentIndexChunks = newIdxChunks; seq = nextSeq; activeSbIsA = !activeSbIsA
         return CommitResult.Ok(seq)
     }

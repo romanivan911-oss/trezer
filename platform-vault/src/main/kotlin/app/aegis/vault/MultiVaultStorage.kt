@@ -166,7 +166,7 @@ class MultiVaultStorage(
         val scanDirs = (listOf(dir) + extraDirs).distinctBy { it.absolutePath }
         for (d in scanDirs) {
             if (!d.exists() || !d.isDirectory) continue
-            d.walkBottomUp().forEach { entry ->
+            d.walkBottomUp().onEnter { sub -> sub.name != "llm" }.forEach { entry ->
                 if (entry == d || !entry.isFile) return@forEach
                 if (entry.absolutePath in poolPaths) return@forEach
                 val isLegacyAegs = runCatching {
@@ -177,9 +177,7 @@ class MultiVaultStorage(
                         String(m, Charsets.UTF_8) == Constants.MAGIC
                     }
                 }.getOrDefault(false)
-                val isLegacyName = entry.name.endsWith(".aegis") ||
-                    entry.name.endsWith(".trezer") ||
-                    (entry.name.endsWith(".bin") && !entry.name.endsWith(".tmp"))
+                val isLegacyName = entry.name.endsWith(".aegis") || entry.name.endsWith(".trezer")
                 if (isLegacyAegs || isLegacyName) {
                     runCatching {
                         val len = entry.length()

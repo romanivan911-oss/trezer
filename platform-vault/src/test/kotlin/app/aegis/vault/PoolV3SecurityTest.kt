@@ -263,4 +263,37 @@ class PoolV3SecurityTest {
             (r4.outcome as UnlockOutcome.Opened).session.close(); r4.io?.close()
         } finally { dir.deleteRecursively() }
     }
+
+    @Test
+    fun testMultiCommitAllocatorAndExportGeomHashAndLlmSurvival() {
+        val dir = Files.createTempDirectory("trezer_pool_reg").toFile()
+        try {
+            val prov = SoftwarePoolKeyProvider(ByteArray(32) { 0x66.toByte() })
+            val storage = MultiVaultStorage(dir, kdf = kdf, aead = aead, random = random, keyProvider = prov, slotMiB = 16)
+            storage.initializePool(slotCount = 2)
+            val llmModel = File(File(dir, "llm").apply { mkdirs() }, "whisper_small_q5.bin")
+            llmModel.writeBytes(byteArrayOf(0x6C, 0x6D, 0x67, 0x67, 1, 2, 3, 4))
+            storage.purgeLegacyV1Files()
+            assertTrue(llmModel.exists())
+
+            val w1 = listOf("проверка", "десяти", "коммитов", "внутри", "одной", "сессии", "сейфа").map { it.toCharArray() }
+            val f1 = storage.createVault(w1)
+            val opened = storage.openOrDuress(w1)
+            val session = (opened.outcome as UnlockOutcome.Opened).session
+            try {
+                for (step in 1..10) {
+                    assertTrue(session.commit(listOf(CommitFile("note_$step.md", 0.toByte(), "Текст #$step".toByteArray(), step.toLong()))) is CommitResult.Ok)
+                }
+                for (step in 1..10) {
+                    assertEquals("Текст #$step", String(session.readFile("note_$step.md")!!, Charsets.UTF_8))
+                }
+            } finally { session.close(); opened.io?.close() }
+
+            val exported = ByteArrayOutputStream()
+            storage.copyUnmaskedToStream(f1, exported)
+            val rawHdr = exported.toByteArray().copyOfRange(0, Constants.HEADER)
+            assertTrue(Vault.verifyHeaderCrc(rawHdr))
+            assertTrue(Header.calculateGeomHash(rawHdr).contentEquals(Header.fromBytes(rawHdr).geomHash))
+        } finally { dir.deleteRecursively() }
+    }
 }
