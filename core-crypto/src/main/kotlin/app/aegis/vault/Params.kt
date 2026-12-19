@@ -2,14 +2,14 @@ package app.aegis.vault
 
 data class Argon2Params(val mKib: Int, val t: Int, val p: Int) {
     init {
-        if (mKib < 65536) {
-            throw IllegalArgumentException("mKib must be at least 65536")
+        if (mKib !in 65536..1_048_576) {
+            throw IllegalArgumentException("mKib must be in 65536..1048576")
         }
-        if (t < 3) {
-            throw IllegalArgumentException("t must be at least 3")
+        if (t !in 3..20) {
+            throw IllegalArgumentException("t must be in 3..20")
         }
-        if (p < 1) {
-            throw IllegalArgumentException("p must be at least 1")
+        if (p !in 1..8) {
+            throw IllegalArgumentException("p must be in 1..8")
         }
     }
 }

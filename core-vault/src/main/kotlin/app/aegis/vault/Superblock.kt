@@ -7,7 +7,8 @@ data class Superblock(
     val indexAt: Int,
     val indexLen: Int,
     val bitmapHash: ByteArray,
-    val nonce: ByteArray
+    val nonce: ByteArray,
+    val nonce1: ByteArray = ByteArray(24)
 ) {
     fun toBytes(): ByteArray {
         val bytes = ByteArray(512)
@@ -41,8 +42,9 @@ data class Superblock(
         // bitmapHash (32 байта)
         System.arraycopy(bitmapHash, 0, bytes, 20, 32)
         
-        // nonce (24 байта)
+        // nonce (24 байта) + nonce1 (24 байта)
         System.arraycopy(nonce, 0, bytes, 52, 24)
+        if (nonce1.size == 24) System.arraycopy(nonce1, 0, bytes, 76, 24)
         
         // reserved (416 байт до конца)
         // crc32 вычисляется от первых 508 байт
@@ -80,8 +82,10 @@ data class Superblock(
             
             val nonce = ByteArray(24)
             System.arraycopy(bytes, 52, nonce, 0, 24)
+            val nonce1 = ByteArray(24)
+            System.arraycopy(bytes, 76, nonce1, 0, 24)
             
-            return Superblock(seq, indexAt, indexLen, bitmapHash, nonce)
+            return Superblock(seq, indexAt, indexLen, bitmapHash, nonce, nonce1)
         }
         
         fun pickLatest(sbA: ByteArray, sbB: ByteArray): Superblock? {

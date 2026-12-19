@@ -39,11 +39,11 @@ object DiagnosticLog {
     @Synchronized
     fun initialize(context: Context) {
         if (initialized) return
-        directory = File(context.applicationContext.filesDir, "diagnostics")
-        if (!directory.exists()) directory.mkdirs()
-        currentFile = File(directory, CURRENT_NAME)
         isDebugBuild = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        directory = File(context.applicationContext.filesDir, "diagnostics")
+        currentFile = File(directory, CURRENT_NAME)
         initialized = true
+        if (!isDebugBuild) return
         installCrashHandler()
         event(Event.APP_START)
     }

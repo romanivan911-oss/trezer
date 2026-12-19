@@ -74,6 +74,7 @@ object WhisperModelStore {
                     while (read > 0) {
                         if (written == 0L && read >= 4) magicOk = buf[0] == 0x6C.toByte() && buf[1] == 0x6D.toByte() && buf[2] == 0x67.toByte() && buf[3] == 0x67.toByte()
                         out.write(buf, 0, read); written += read
+                        if (written > (preset.expectedBytes * 1.05).toLong()) { part.delete(); return ImportOutcome(false, "Файл превышает допустимый размер (${preset.wrongModelHint})") }
                         onProgress(written, if (total > 0) total else written); read = ins.read(buf)
                     }
                     out.fd.sync()

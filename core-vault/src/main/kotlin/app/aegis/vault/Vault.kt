@@ -82,9 +82,12 @@ object Vault {
         val baseNonce = hb.copyOfRange(88, 112)
         val plainBuf = ByteArray(idxCount * PLAIN_PER_CHUNK).also { plainBufRef = it }
         var pos = 0
+        val sbNonces = listOf(validSb.nonce, validSb.nonce1)
         for (k in 0 until idxCount) {
             val ci = idxStart + k
-            val opened = aead.openOrNull(dek, deriveChunkNonce(baseNonce, ci.toLong()), io.readChunk(ci), Nonce.chunkAad(header.geomHash, ci.toLong()))
+            val cand = sbNonces.getOrNull(k)
+            val chunkNonce = if (cand != null && cand.size == 24 && cand.any { it != 0.toByte() }) cand else deriveChunkNonce(baseNonce, ci.toLong())
+            val opened = aead.openOrNull(dek, chunkNonce, io.readChunk(ci), Nonce.chunkAad(header.geomHash, ci.toLong()))
                 ?: run { dek.fill(0); return OpenResult.Corrupt }
             val len = minOf(opened.size, plainBuf.size - pos)
             System.arraycopy(opened, 0, plainBuf, pos, len)
@@ -158,15 +161,20 @@ class VaultSession(
         val entry = currentIndex.entries.firstOrNull { !it.deleted && it.name == name } ?: return null
         val out = ByteArray(entry.sizeBytes.toInt())
         var off = 0
-        for (ci in entry.chunks) {
-            val plain = aead.openOrNull(dek, Vault.deriveChunkNonce(baseNonce, ci.toLong()), io.readChunk(ci), Nonce.chunkAad(geomHash, ci.toLong())) ?: return null
+        for ((pIdx, ci) in entry.chunks.withIndex()) {
+            val storedNonce = entry.nonces.getOrNull(pIdx)
+            val chunkNonce = if (storedNonce != null && storedNonce.size == 24 && storedNonce.any { it != 0.toByte() }) storedNonce else Vault.deriveChunkNonce(baseNonce, ci.toLong())
+            val plain = aead.openOrNull(dek, chunkNonce, io.readChunk(ci), Nonce.chunkAad(geomHash, ci.toLong())) ?: return null
             val n = minOf(plain.size, out.size - off)
             System.arraycopy(plain, 0, out, off, n); off += n; plain.fill(0)
         }
         return out
     }
 
+    @Volatile private var closed = false
+
     fun commit(files: List<CommitFile>, deletedNames: Set<String> = emptySet()): CommitResult = Vault.withStableFile {
+        if (closed) return@withStableFile CommitResult.Corrupt
         val needs = files.map { if (it.data.isEmpty()) 0 else (it.data.size + PLAIN_PER_CHUNK - 1) / PLAIN_PER_CHUNK }
         val totalReq = needs.sum() + INDEX_CHUNKS
         if (allocator.freeCount() < totalReq) return CommitResult.OutOfSpace
@@ -189,14 +197,17 @@ class VaultSession(
         val entries = ArrayList<VaultEntry>(kept.size + files.size).apply { addAll(kept) }
         for (i in files.indices) {
             val f = files[i]; val need = needs[i]; val assigned = dataPool.subList(cur, cur + need).toList(); cur += need
+            val assignedNonces = ArrayList<ByteArray>(need)
             for (p in 0 until need) {
                 val ci = assigned[p]; val blk = ByteArray(PLAIN_PER_CHUNK); val src = p * PLAIN_PER_CHUNK
                 val n = minOf(PLAIN_PER_CHUNK, f.data.size - src)
                 if (n > 0) System.arraycopy(f.data, src, blk, 0, n)
-                io.writeChunk(ci, aead.seal(dek, Vault.deriveChunkNonce(baseNonce, ci.toLong()), blk, Nonce.chunkAad(geomHash, ci.toLong())))
+                val chunkNonce = random.bytes(24)
+                assignedNonces.add(chunkNonce)
+                io.writeChunk(ci, aead.seal(dek, chunkNonce, blk, Nonce.chunkAad(geomHash, ci.toLong())))
                 blk.fill(0)
             }
-            entries.add(VaultEntry(nextId++, f.name, f.format, assigned, f.data.size.toLong(), f.updatedAt, false))
+            entries.add(VaultEntry(nextId++, f.name, f.format, assigned, f.data.size.toLong(), f.updatedAt, false, assignedNonces))
         }
         fixate()
 
@@ -205,19 +216,21 @@ class VaultSession(
         val hash = Sha256Digest().sha256(encoded)
         val padded = ByteArray(INDEX_CHUNKS * PLAIN_PER_CHUNK)
         if (encoded.size + 4 > padded.size) return CommitResult.OutOfSpace
-        allocator.allocate(totalReq) ?: return CommitResult.OutOfSpace
         ByteBuffer.wrap(padded, 0, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(encoded.size)
         System.arraycopy(encoded, 0, padded, 4, encoded.size)
+        val idxNonce0 = random.bytes(24)
+        val idxNonce1 = random.bytes(24)
+        val idxNonces = listOf(idxNonce0, idxNonce1)
         for (p in 0 until INDEX_CHUNKS) {
             val ci = newIdxChunks[p]; val part = padded.copyOfRange(p * PLAIN_PER_CHUNK, (p + 1) * PLAIN_PER_CHUNK)
-            io.writeChunk(ci, aead.seal(dek, Vault.deriveChunkNonce(baseNonce, ci.toLong()), part, Nonce.chunkAad(geomHash, ci.toLong())))
+            io.writeChunk(ci, aead.seal(dek, idxNonces[p], part, Nonce.chunkAad(geomHash, ci.toLong())))
             part.fill(0)
         }
         padded.fill(0)
         fixate()
 
         val nextSeq = seq + 1L
-        val sbBytes = Superblock(nextSeq, newIdxChunks.first(), INDEX_CHUNKS, hash, random.bytes(24)).toBytes()
+        val sbBytes = Superblock(nextSeq, newIdxChunks.first(), INDEX_CHUNKS, hash, idxNonce0, idxNonce1).toBytes()
         System.arraycopy(sbBytes, 0, hb, if (activeSbIsA) Constants.SB_B_AT else Constants.SB_A_AT, Constants.SB_SIZE)
         Vault.writeHeaderCrc(hb)
         val c0 = io.readChunk(0).copyOf()
@@ -292,15 +305,8 @@ class VaultSession(
         val offTarget = 128 + targetIndex * Constants.SLOT_SIZE
         val offStaging = 128 + 3 * Constants.SLOT_SIZE
 
-        // Шаг 1: запись в свободный слот 3
         System.arraycopy(stagingSlotBytes, 0, hb, offStaging, Constants.SLOT_SIZE)
-        flushHeaderChunk()
-
-        // Шаг 2: запись в целевой слот
         System.arraycopy(newSlotBytes, 0, hb, offTarget, Constants.SLOT_SIZE)
-        flushHeaderChunk()
-
-        // Шаг 3: очистка временного слота 3
         hb.fill(0, offStaging, offStaging + Constants.SLOT_SIZE)
         flushHeaderChunk()
     }
@@ -412,7 +418,7 @@ class VaultSession(
         fixate()
     }
 
-    fun close() { dek.fill(0); baseNonce.fill(0) }
+    fun close() = Vault.withStableFile { closed = true; dek.fill(0); baseNonce.fill(0) }
 }
 
 data class CommitFile(val name: String, val format: Byte, val data: ByteArray, val updatedAt: Long)

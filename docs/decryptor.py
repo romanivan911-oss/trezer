@@ -36,7 +36,8 @@ SB_A_AT = 1024
 SB_B_AT = 1536
 CRC_AT = 8188
 INDEX_MAGIC = 0x41494458
-INDEX_VERSION = 1
+INDEX_VERSION_V1 = 1
+INDEX_VERSION = 2
 WIPE_MARKER = b"\xff" * 32
 
 
@@ -118,11 +119,14 @@ def parse_superblock(sb: bytes) -> dict | None:
     index_at = struct.unpack("<Q", sb[8:16])[0]
     index_len = struct.unpack("<I", sb[16:20])[0]
     bitmap_hash = sb[20:52]
+    nonce0 = sb[52:76]
+    nonce1 = sb[76:100]
     return {
         "seq": seq,
         "index_at": index_at,
         "index_len": index_len,
         "bitmap_hash": bitmap_hash,
+        "nonces": [nonce0, nonce1],
     }
 
 
@@ -179,7 +183,7 @@ def decode_index(raw: bytes) -> list[dict]:
     if len(raw) < 13:
         raise ValueError("Повреждённый индекс: слишком короткий буфер")
     magic, ver, count = struct.unpack("<IBI", raw[0:9])
-    if magic != INDEX_MAGIC or ver != INDEX_VERSION:
+    if magic != INDEX_MAGIC or ver not in (INDEX_VERSION_V1, INDEX_VERSION):
         raise ValueError("Неверный заголовок индекса AIDX")
     pos = 9
     entries = []
@@ -200,6 +204,13 @@ def decode_index(raw: bytes) -> list[dict]:
             raise ValueError("Выход за границы индекса при чтении чанков")
         chunks = list(struct.unpack(f"<{chunk_count}I", raw[pos : pos + chunk_count * 4]))
         pos += chunk_count * 4
+        nonces = []
+        if ver == INDEX_VERSION:
+            if pos + chunk_count * 24 + 17 > len(raw):
+                raise ValueError("Выход за границы индекса при чтении nonce")
+            for _ in range(chunk_count):
+                nonces.append(raw[pos : pos + 24])
+                pos += 24
         size_bytes, updated_at, deleted = struct.unpack("<QQB", raw[pos : pos + 17])
         pos += 17
         entries.append(
@@ -208,6 +219,7 @@ def decode_index(raw: bytes) -> list[dict]:
                 "name": name,
                 "format": fmt,
                 "chunks": chunks,
+                "nonces": nonces,
                 "size_bytes": size_bytes,
                 "updated_at": updated_at,
                 "deleted": deleted != 0,
@@ -228,10 +240,12 @@ def read_decrypted_index(f, header: dict, sb: dict, dek: bytes) -> list[dict]:
         cipher = f.read(CHUNK_SIZE)
         if len(cipher) != CHUNK_SIZE:
             raise ValueError(f"Неполный чанк индекса #{ci}")
+        cand = sb.get("nonces", [])[k] if k < len(sb.get("nonces", [])) else b""
+        idx_nonce = cand if len(cand) == 24 and any(b != 0 for b in cand) else derive_chunk_nonce(header["base_nonce"], ci)
         opened = crypto_aead_xchacha20poly1305_ietf_decrypt(
             cipher,
             chunk_aad(header["geom_hash"], ci),
-            derive_chunk_nonce(header["base_nonce"], ci),
+            idx_nonce,
             dek,
         )
         n = min(len(opened), len(buf) - offset)
@@ -249,13 +263,16 @@ def read_decrypted_index(f, header: dict, sb: dict, dek: bytes) -> list[dict]:
 def read_document_bytes(f, header: dict, entry: dict, dek: bytes) -> bytes:
     out = bytearray(entry["size_bytes"])
     off = 0
-    for ci in entry["chunks"]:
+    for p_idx, ci in enumerate(entry["chunks"]):
         f.seek(ci * CHUNK_SIZE)
         cipher = f.read(CHUNK_SIZE)
+        n_list = entry.get("nonces", [])
+        cand = n_list[p_idx] if p_idx < len(n_list) else b""
+        doc_nonce = cand if len(cand) == 24 and any(b != 0 for b in cand) else derive_chunk_nonce(header["base_nonce"], ci)
         opened = crypto_aead_xchacha20poly1305_ietf_decrypt(
             cipher,
             chunk_aad(header["geom_hash"], ci),
-            derive_chunk_nonce(header["base_nonce"], ci),
+            doc_nonce,
             dek,
         )
         n = min(len(opened), len(out) - off)

@@ -66,6 +66,8 @@ class MainActivity : ComponentActivity() {
             onDuressWipe = {
                 DiagnosticLog.wipeAll()
                 runCatching { applicationContext.deleteSharedPreferences("aegis_copy_state") }
+                runCatching { applicationContext.deleteSharedPreferences("whisper_preset") }
+                runCatching { applicationContext.deleteSharedPreferences("trezer_model_meta") }
             }
         }
         setContent {

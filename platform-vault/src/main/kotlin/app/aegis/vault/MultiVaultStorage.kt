@@ -16,6 +16,8 @@ class MultiVaultStorage(
     val slotMiB: Int = Constants.POOL_SLOT_MIB
 ) {
     var onDuressWipe: (() -> Unit)? = null
+    private val activeWipes = java.util.concurrent.atomic.AtomicInteger(0)
+    fun awaitPendingWipes() { while (activeWipes.get() > 0) Thread.sleep(10L) }
 
     private val bgWipeExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "trezer-pool-wipe").also { it.isDaemon = true }
@@ -282,6 +284,7 @@ class MultiVaultStorage(
                         return OpenAttempt(UnlockOutcome.Opened(res.session, res.seq, res.stale), f, poolIo)
                     }
                     Vault.OpenResult.Duress -> {
+                        activeWipes.incrementAndGet()
                         baseIo.writeChunk(0, random.bytes(Constants.CHUNK))
                         baseIo.fsync()
                         runCatching { onDuressWipe?.invoke() }
@@ -291,7 +294,8 @@ class MultiVaultStorage(
                                 for (ci in 1 until totalChunks) baseIo.writeChunk(ci, random.bytes(Constants.CHUNK))
                                 baseIo.fsync()
                             } finally {
-                                baseIo.close()
+                                runCatching { poolIo.close() }
+                                activeWipes.decrementAndGet()
                                 rotateAllHeaders(skipIndex = idx)
                             }
                         }
@@ -327,6 +331,7 @@ class MultiVaultStorage(
     }
 
     fun importUnmaskedBackup(input: InputStream, phraseWords: List<CharArray>): Boolean {
+        awaitPendingWipes()
         if (!isPoolInitialized()) initializePool(Constants.DEFAULT_POOL_SLOTS)
         val free = freeSlotIndices()
         val joined = Mnemonic.joinWords(phraseWords)
@@ -340,7 +345,7 @@ class MultiVaultStorage(
             val hb = c0.copyOfRange(0, Constants.HEADER)
             if (!Vault.verifyHeaderCrc(hb)) return false
             val header = runCatching { Header.fromBytes(hb) }.getOrNull() ?: return false
-            val kek = kdf.derive(joined, header.salt, header.argon2Params)
+            val kek = runCatching { kdf.derive(joined, header.salt, header.argon2Params) }.getOrNull() ?: return false
             val dek = try { Vault.tryUnwrapSlot(hb.copyOfRange(128, 128 + Constants.SLOT_SIZE), kek, aead, header.geomHash, 0) } finally { kek.fill(0) }
             if (dek == null || WipeMarker.isWipeMarker(dek)) { dek?.fill(0); return false }
             dek.fill(0)

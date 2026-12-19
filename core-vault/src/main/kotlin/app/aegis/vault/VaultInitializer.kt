@@ -58,15 +58,18 @@ object VaultInitializer {
             ByteBuffer.wrap(paddedIndex, 0, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(emptyEncoded.size)
             System.arraycopy(emptyEncoded, 0, paddedIndex, 4, emptyEncoded.size)
 
+            val sbNonce0 = random.bytes(24)
+            val sbNonce1 = random.bytes(24)
+            val sbNonces = listOf(sbNonce0, sbNonce1)
             for (partIdx in 0..1) {
                 val chunkIdx = 1 + partIdx
                 val part = paddedIndex.copyOfRange(partIdx * plainPerChunk, (partIdx + 1) * plainPerChunk)
-                io.writeChunk(chunkIdx, aead.seal(dek, Vault.deriveChunkNonce(baseNonce, chunkIdx.toLong()), part, Nonce.chunkAad(geomHash, chunkIdx.toLong())))
+                io.writeChunk(chunkIdx, aead.seal(dek, sbNonces[partIdx], part, Nonce.chunkAad(geomHash, chunkIdx.toLong())))
                 part.fill(0)
             }
             paddedIndex.fill(0)
 
-            val sbA = Superblock(seq = 1L, indexAt = 1, indexLen = 2, bitmapHash = bitmapHash, nonce = random.bytes(24)).toBytes()
+            val sbA = Superblock(seq = 1L, indexAt = 1, indexLen = 2, bitmapHash = bitmapHash, nonce = sbNonce0, nonce1 = sbNonce1).toBytes()
             System.arraycopy(sbA, 0, hb, Constants.SB_A_AT, Constants.SB_SIZE)
             Vault.writeHeaderCrc(hb)
 

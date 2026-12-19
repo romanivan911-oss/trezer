@@ -81,7 +81,7 @@ class LockController(
     }
     fun onStart(nowMs: Long = clock()) { isForeground = true; if (session != null && screenOffAtMs > 0L) { if (nowMs - screenOffAtMs >= cryptoIdleTimeoutMs) lockNow(LockReason.CountdownExpired) else state = LockState.ScreenLocked } }
     fun onStop(nowMs: Long = clock()) = onBackground(nowMs)
-    fun onBackground(nowMs: Long = clock()) { isForeground = false; if (session == null || isCopyInProgress || !lockOnBackgroundEnabled) return; if (screenOffAtMs == 0L) screenOffAtMs = nowMs; state = LockState.ScreenLocked }
+    fun onBackground(nowMs: Long = clock()) { isForeground = false; if (session == null || !lockOnBackgroundEnabled) return; if (screenOffAtMs == 0L) screenOffAtMs = nowMs; state = LockState.ScreenLocked }
     fun onScreenOff(nowMs: Long = clock()) { if (session == null || !lockOnScreenOffEnabled) return; if (screenOffAtMs == 0L) screenOffAtMs = nowMs; state = LockState.ScreenLocked }
     suspend fun onCountdownExpiredWithSave(saveDictationAction: (suspend () -> Unit)? = null) {
         lockingInProgress = true; state = LockState.CryptoLocked
