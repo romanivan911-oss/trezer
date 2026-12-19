@@ -64,6 +64,17 @@ data class Header(
             return result
         }
         
+        fun readCreatedSeq(header: ByteArray): Long {
+            if (header.size < 24) return 0L
+            return java.nio.ByteBuffer.wrap(header, 16, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).long
+        }
+
+        fun writeCreatedSeq(header: ByteArray, seq: Long) {
+            if (header.size >= 24) {
+                java.nio.ByteBuffer.wrap(header, 16, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(seq)
+            }
+        }
+
         fun calculateGeomHash(header: ByteArray): ByteArray {
             require(header.size >= Constants.HEADER) { "Header must be at least ${Constants.HEADER} bytes" }
             

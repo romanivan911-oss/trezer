@@ -2,9 +2,15 @@ package app.aegis.vault
 
 enum class KeyboardLayer { LETTERS_RU, DIGITS, SYMBOLS }
 
+enum class PhraseInputMode {
+    Create,
+    Enter
+}
+
 sealed interface Key {
     data class CharKey(val ch: Char) : Key
     object Backspace : Key
+    object LongBackspace : Key
     object Space : Key
     object Shift : Key
     object Submit : Key

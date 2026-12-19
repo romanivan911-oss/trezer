@@ -5,34 +5,50 @@ import org.junit.jupiter.api.Test
 
 class KeyboardSecurityTest {
     @Test
-    fun secureBufferInputBackspaceSuggestionAndWipe() {
-        val kb = SecureKeyBuffer(64)
-        assertFalse(kb.onKey(Key.CharKey('а')))
-        assertFalse(kb.onKey(Key.CharKey('б')))
-        assertFalse(kb.onKey(Key.CharKey('а')))
-        assertArrayEquals(charArrayOf('а', 'б', 'а'), kb.currentWordPrefix())
+    fun `step 21_9 seven slots autocomplete submit guard unknown word and long backspace`() {
+        val ctrl = PhraseSlotController(dictionary = Mnemonic.WORDS_LIST)
+        assertEquals(7, ctrl.slotCount)
+        val words = (0 until 7).map { Mnemonic.WORDS_LIST[it] }
 
-        assertFalse(kb.onKey(Key.SelectSuggestion("абажур")))
-        assertArrayEquals("абажур ".toCharArray(), kb.copyToCharArray())
-        assertEquals(0, kb.currentWordPrefix().size)
+        for (ch in words[0].take(4)) ctrl.onKey(Key.CharKey(ch))
+        assertEquals(listOf(words[0]), ctrl.suggestions(limit = 4))
 
-        assertFalse(kb.onKey(Key.CharKey('в')))
-        assertFalse(kb.onKey(Key.Backspace))
-        assertTrue(kb.onKey(Key.Submit))
+        ctrl.onKey(Key.SelectSuggestion(words[0]))
+        assertEquals(SlotVisualState.ValidGreen, ctrl.slotState(0))
+        assertEquals(1, ctrl.activeSlotIndex())
+        assertFalse(ctrl.isReadyToSubmit())
 
-        kb.wipe()
-        assertEquals(0, kb.length)
-        assertEquals(0, kb.copyToCharArray().size)
+        for (ch in "яяяя") ctrl.onKey(Key.CharKey(ch))
+        assertEquals(SlotVisualState.UnknownRed, ctrl.slotState(1))
+        assertNotNull(ctrl.errorMessage())
+        assertFalse(ctrl.onKey(Key.Submit))
+
+        ctrl.onKey(Key.LongBackspace)
+        assertEquals(0, ctrl.slotLength(1))
+
+        for (i in 1 until 7) ctrl.onKey(Key.SelectSuggestion(words[i]))
+        assertEquals(6, ctrl.activeSlotIndex())
+        assertTrue(ctrl.isReadyToSubmit())
+        assertTrue(ctrl.onKey(Key.Submit))
     }
 
     @Test
-    fun layoutsThreeLayersAndLongPressAlternativesAreConsistent() {
-        assertEquals(33, Layouts.ruRows.flatten().toSet().size)
-        assertEquals(3, Layouts.rowsForLayer(KeyboardLayer.LETTERS_RU).size)
-        assertEquals(3, Layouts.rowsForLayer(KeyboardLayer.DIGITS).size)
-        assertEquals(3, Layouts.rowsForLayer(KeyboardLayer.SYMBOLS).size)
-        assertEquals('ё', Layouts.longPressMap['е'])
-        assertEquals('ъ', Layouts.longPressMap['ь'])
-        assertEquals(10, Layouts.shuffledDigits(Csprng()).toSet().size)
+    fun `step 21_10 buffers wiped to zeroes after submit and wipe`() {
+        val ctrl = PhraseSlotController(dictionary = Mnemonic.WORDS_LIST)
+        for (i in 0 until 7) ctrl.onKey(Key.SelectSuggestion(Mnemonic.WORDS_LIST[i]))
+        val exported = ctrl.exportWords()
+        ctrl.wipe()
+        Mnemonic.wipe(exported)
+        for (i in 0 until 7) {
+            assertEquals(0, ctrl.slotLength(i))
+            assertTrue(exported[i].all { it == ' ' })
+        }
+    }
+
+    @Test
+    fun `step 18H create and enter modes share fixed 32-letter layout`() {
+        assertEquals(Layouts.ruRows, Layouts.rowsForMode(PhraseInputMode.Enter))
+        assertEquals(Layouts.ruRows, Layouts.rowsForMode(PhraseInputMode.Create, FixedRandom(99L)))
+        assertEquals(32, Layouts.ruRows.flatten().toSet().size)
     }
 }

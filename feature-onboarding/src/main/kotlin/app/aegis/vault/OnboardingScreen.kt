@@ -1,187 +1,77 @@
 package app.aegis.vault
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun OnboardingScreen(
     primaryPhrase: List<CharArray>,
-    dictionary: List<String> = Mnemonic.BUILTIN_WORDS,
+    dictionary: List<String> = Mnemonic.WORDS_LIST,
+    skipWelcome: Boolean = false,
     onCreateContainer: (primary: List<CharArray>, onProgress: (Int) -> Unit) -> Unit,
     onExitApp: () -> Unit,
     onCompleted: () -> Unit
 ) {
-    val sm = remember { OnboardingStateMachine(primaryPhrase) }
-    var step by remember { mutableStateOf(sm.currentStep()) }
-    var showExitDialog by remember { mutableStateOf(false) }
+    var screen by remember { mutableStateOf(if (skipWelcome) 1 else 0) }
+    var revealIdx by remember { mutableStateOf(0) }
+    val checkIndices = remember(primaryPhrase) { pickThreeWordIndices(primaryPhrase.size) }
+    var progressPct by remember { mutableStateOf(0) }
+    var creating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    DisposableEffect(Unit) { onDispose { Mnemonic.wipe(primaryPhrase) } }
 
     BackHandler {
-        when (val action = sm.onBack()) {
-            is BackAction.MovedTo -> step = action.step
-            BackAction.ConfirmExitUnsavedPhrase -> showExitDialog = true
-            BackAction.ExitApp -> { sm.wipeSecrets(); onExitApp() }
-            BackAction.BlockedDuringCommit -> Unit
+        when (screen) {
+            0 -> { Mnemonic.wipe(primaryPhrase); onExitApp() }
+            1 -> if (revealIdx > 0) revealIdx-- else if (skipWelcome) { Mnemonic.wipe(primaryPhrase); onExitApp() } else screen = 0
+            2 -> { revealIdx = (primaryPhrase.size - 1).coerceAtLeast(0); screen = 1 }
+            3 -> Unit
         }
     }
 
-    if (showExitDialog) {
-        AlertDialog(
-            onDismissRequest = { showExitDialog = false },
-            title = { Text("Фраза не сохранена") },
-            text = { Text("Если выйти сейчас, сгенерированная фраза из 7 слов будет стёрта.") },
-            confirmButton = { TextButton(onClick = { showExitDialog = false; sm.wipeSecrets(); onExitApp() }) { Text("Выйти и стереть") } },
-            dismissButton = { TextButton(onClick = { showExitDialog = false }) { Text("Остаться") } }
+    when (screen) {
+        0 -> WelcomeScreen(onStartCreate = { revealIdx = 0; screen = 1 })
+        1 -> PhraseRevealScreen(
+            words = primaryPhrase, currentIndex = revealIdx,
+            onPrevWord = { if (revealIdx > 0) revealIdx-- else if (skipWelcome) { Mnemonic.wipe(primaryPhrase); onExitApp() } else screen = 0 },
+            onNextWord = { if (revealIdx < primaryPhrase.lastIndex) revealIdx++ else screen = 2 }
         )
-    }
-
-    Surface(modifier = Modifier.fillMaxSize()) {
-        when (val s = step) {
-            OnboardingStep.Welcome -> WelcomePane(onStart = { sm.startCreate(); step = sm.currentStep() })
-            is OnboardingStep.PhraseReveal -> RevealPane(
-                step = s,
-                word = sm.currentWord() ?: CharArray(0),
-                onNext = { sm.nextWord(); step = sm.currentStep() },
-                onBack = { val act = sm.onBack(); if (act is BackAction.MovedTo) step = act.step else showExitDialog = true }
-            )
-            is OnboardingStep.PhraseCheck -> CheckPane(indices = s.checkIndices, dictionary = dictionary) { answers ->
-                val ok = sm.verifyPhraseCheck(answers); if (ok) step = sm.currentStep(); ok
-            }
-            is OnboardingStep.SecondSlot -> SecondSlotPane(s.skipWarningAccepted) { sm.skipSecondSlotWithWarning(); step = sm.currentStep() }
-            is OnboardingStep.CreateVault -> {
-                LaunchedEffect(Unit) {
-                    onCreateContainer(primaryPhrase) { pct ->
-                        sm.onCreateProgress(pct); step = sm.currentStep()
-                        if (sm.currentStep() == OnboardingStep.Completed) { sm.wipeSecrets(); onCompleted() }
-                    }
-                }
-                CreateProgressPane(s.progressPercent, s.bucketMiB)
-            }
-            OnboardingStep.Completed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Готово") }
-        }
-    }
-}
-
-@Composable
-private fun WelcomePane(onStart: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("Оберег (Aegis Vault)", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            "Автономное зашифрованное хранилище. Ключ формируется из 7 слов и никогда не покидает устройство.",
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.bodyLarge
+        2 -> PhraseCheckScreen(
+            expectedWords = primaryPhrase, selectedIndices = checkIndices, dictionary = dictionary,
+            onBackToReveal = { revealIdx = (primaryPhrase.size - 1).coerceAtLeast(0); screen = 1 },
+            onCompleted = { screen = 3 }
         )
-        Spacer(Modifier.height(32.dp))
-        Button(onClick = onStart, modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp)) {
-            Text("Создать хранилище")
-        }
-    }
-}
-
-@Composable
-private fun RevealPane(step: OnboardingStep.PhraseReveal, word: CharArray, onNext: () -> Unit, onBack: () -> Unit) {
-    val wordStr = remember(step.wordIndex) { String(word) }
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("Запишите слово ${step.wordIndex + 1} из 7 на бумагу", style = MaterialTheme.typography.titleMedium)
-        Card(modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)) {
-            Box(Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
-                Text(wordStr, fontSize = 32.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = onBack, modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)) { Text("Назад") }
-            Button(onClick = onNext, modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)) {
-                Text(if (step.wordIndex < 6) "Следующее слово" else "К проверке")
-            }
-        }
-    }
-}
-
-@Composable
-private fun CheckPane(indices: List<Int>, dictionary: List<String>, onVerify: (Map<Int, CharArray>) -> Boolean) {
-    var pos by remember { mutableStateOf(0) }
-    val buffer = remember { SecureKeyBuffer(64) }
-    var rev by remember { mutableStateOf(0) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    val collected = remember { mutableMapOf<Int, CharArray>() }
-
-    DisposableEffect(Unit) { onDispose { buffer.wipe(); collected.values.forEach { it.fill('\u0000') } } }
-
-    val targetWordNum = indices[pos] + 1
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Проверка записи (${pos + 1} из 3)", style = MaterialTheme.typography.titleMedium)
-            Text("Введите слово №$targetWordNum из вашей фразы:")
-            SecurePhraseBox(buffer = buffer, revision = rev, masked = false, placeholder = "Слово №$targetWordNum")
-            if (errorMsg != null) Text(errorMsg!!, color = MaterialTheme.colorScheme.error)
-        }
-        VaultKeyboard(
-            buffer = buffer,
-            revision = rev,
-            dictionary = dictionary,
-            onBufferChanged = { rev++; errorMsg = null },
-            onSubmit = {
-                collected[indices[pos]] = Mnemonic.normalize(buffer.copyToCharArray())
-                buffer.wipe(); rev++
-                if (pos < indices.lastIndex) {
-                    pos++
-                } else if (!onVerify(collected)) {
-                    errorMsg = "Слова не совпадают с записанной фразой. Повторите проверку."
-                    collected.values.forEach { it.fill('\u0000') }; collected.clear(); pos = 0
+        3 -> {
+            LaunchedEffect(Unit) {
+                if (creating) return@LaunchedEffect
+                creating = true
+                scope.launch {
+                    withContext(Dispatchers.IO) { onCreateContainer(primaryPhrase) { pct -> progressPct = pct } }
+                    Mnemonic.wipe(primaryPhrase); onCompleted()
                 }
             }
-        )
-    }
-}
-
-@Composable
-private fun SecondSlotPane(warningAccepted: Boolean, onSkip: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("Резервный второй ключ", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            if (!warningAccepted) "Вы можете продолжить с одним ключом, но при утрате единственной фразы данные невозможно восстановить."
-            else "Подтвердите создание хранилища без резервного ключа (восстановление при потере фразы невозможно).",
-            textAlign = TextAlign.Center
-        )
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onSkip, modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)) {
-            Text(if (!warningAccepted) "Продолжить с одним ключом" else "Подтвердить и создать")
+            Column(
+                modifier = Modifier.fillMaxSize().background(TrezerColors.Background).padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("Создание хранилища…", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = TrezerColors.TextPrimary)
+                Spacer(Modifier.height(16.dp))
+                TrezerProgressBar(progress = (progressPct.coerceIn(0, 100)) / 100f)
+                Spacer(Modifier.height(8.dp))
+                Text("$progressPct%", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = TrezerColors.TextPrimary)
+            }
         }
-    }
-}
-
-@Composable
-private fun CreateProgressPane(percent: Int, bucketMiB: Int) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("Инициализация контейнера ($bucketMiB МиБ)...", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(16.dp))
-        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(8.dp))
-        Text("$percent%", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
     }
 }

@@ -2,21 +2,18 @@ package app.aegis.vault
 
 object Suggestions {
     fun filterWords(dictionary: List<String>, prefix: CharArray, limit: Int = 4): List<String> {
-        if (prefix.isEmpty()) return emptyList()
+        if (prefix.isEmpty() || limit <= 0) return emptyList()
+        if (dictionary === Mnemonic.WORDS_LIST) {
+            val indices = Mnemonic.resolve(prefix)
+            return indices.take(limit).map { Mnemonic.WORDS_LIST[it] }
+        }
+        val norm = Mnemonic.normalizeWord(prefix)
+        if (norm.isEmpty()) return emptyList()
         val res = ArrayList<String>(limit)
         for (word in dictionary) {
-            if (word.length >= prefix.size) {
-                var match = true
-                for (i in prefix.indices) {
-                    if (word[i] != prefix[i]) {
-                        match = false
-                        break
-                    }
-                }
-                if (match) {
-                    res.add(word)
-                    if (res.size >= limit) break
-                }
+            if (word.startsWith(norm)) {
+                res.add(word)
+                if (res.size >= limit) break
             }
         }
         return res

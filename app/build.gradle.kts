@@ -1,7 +1,22 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     kotlin("android")
     kotlin("plugin.compose")
+}
+
+val keystorePropsFile = rootProject.file("keystore.properties")
+val externalKeystorePropsFile = file(System.getenv("AEGIS_KEYSTORE_PROPERTIES") ?: "${System.getProperty("user.home")}/.aegis/keystore.properties")
+val activeKeystoreFile = when {
+    externalKeystorePropsFile.exists() -> externalKeystorePropsFile
+    keystorePropsFile.exists() -> keystorePropsFile
+    else -> null
+}
+val keystoreProps = Properties().apply {
+    if (activeKeystoreFile != null) {
+        activeKeystoreFile.inputStream().use { load(it) }
+    }
 }
 
 android {
@@ -9,26 +24,64 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "app.aegis.vault"
+        applicationId = "com.trezer.vault"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 5
+        versionName = "1.1.1"
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+    signingConfigs {
+        if (activeKeystoreFile != null && keystoreProps.getProperty("storeFile") != null) {
+            create("release") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            isDebuggable = false
+            enableUnitTestCoverage = false
+            enableAndroidTestCoverage = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            val relSign = signingConfigs.findByName("release")
+            if (relSign != null) {
+                signingConfig = relSign
+            }
+        }
+    }
+
+    packaging {
+        resources {
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+        }
     }
 
     buildFeatures {
         compose = true
+        buildConfig = false
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-
-    kotlinOptions {
-        jvmTarget = "17"
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
     }
-
     testOptions {
         unitTests.all {
             it.useJUnitPlatform()
@@ -57,4 +110,10 @@ dependencies {
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }

@@ -1,0 +1,42 @@
+name: Aegis Decryptor & Cross-Platform Check
+
+on:
+  push:
+    paths:
+      - 'docs/decryptor.py'
+      - 'core-vault/**'
+      - 'platform-vault/**'
+      - '.github/workflows/decryptor.yml'
+  pull_request:
+
+jobs:
+  cross-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install decryptor dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install argon2-cffi pynacl
+
+      - name: Verify decryptor CLI & no-args prompt
+        run: |
+          python docs/decryptor.py --version
+          python docs/decryptor.py
+
+      - name: Run Kotlin <-> Python cross-platform tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :platform-vault:testDebugUnitTest --tests "app.aegis.vault.DecryptorCrossPlatformTest"

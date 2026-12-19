@@ -1,0 +1,113 @@
+package app.aegis.vault
+
+import android.app.Activity
+import android.view.WindowManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+@Composable
+fun PoolInitScreen(
+    storage: MultiVaultStorage,
+    onCompleted: () -> Unit
+) {
+    val context = LocalContext.current
+    val existingCount = remember { storage.listVaultFiles().size }
+    var selectedSlots by remember { mutableStateOf(if (existingCount > 0) existingCount else Constants.DEFAULT_POOL_SLOTS) }
+    var running by remember { mutableStateOf(existingCount > 0) }
+    var progress by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    DisposableEffect(running) {
+        val window = (context as? Activity)?.window
+        if (running) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+
+    LaunchedEffect(existingCount) {
+        if (existingCount > 0 && !storage.isPoolInitialized(existingCount)) {
+            running = true
+            scope.launch(Dispatchers.IO) {
+                storage.initializePool(existingCount) { pct -> progress = pct }
+                onCompleted()
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().background(TrezerColors.Background).statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 32.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Инициализация пула хранилищ", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
+            val secLevel = remember { storage.keyProvider.securityLevel() }
+            val hwNote = if (secLevel in listOf("STRONGBOX", "TEE", "HARDWARE")) {
+                "Защита ключа конверта: аппаратный модуль ($secLevel)."
+            } else {
+                "Защита ключа конверта: программный Android Keystore (доступ к заголовкам невозможен без разблокированного устройства)."
+            }
+            Text(
+                "Все места пула (по 256 МиБ каждое) заполняются случайными байтами один раз при установке. " +
+                    "После создания число файлов и их размер не меняются, а занятые и свободные места неотличимы от шума.\n\n" +
+                    hwNote + "\n" +
+                    "Важно: сброс телефона или удаление приложения уничтожают ключ в Android Keystore — после этого пул невосстановим даже по фразе из 7 слов. Регулярно сохраняйте внешние копии.",
+                fontSize = 13.sp, color = TrezerColors.TextCaption
+            )
+            Spacer(Modifier.height(8.dp))
+            for (count in Constants.POOL_SLOT_PRESETS) {
+                val selected = selectedSlots == count
+                val totalLabel = when (count) {
+                    3 -> "3 места · 768 МиБ"
+                    5 -> "5 мест · 1.25 ГиБ (рекомендуется)"
+                    else -> "8 мест · 2.0 ГиБ"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(if (selected) Color(0xFF2B2F3A) else Color(0xFF1F222A))
+                        .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else TrezerColors.ProgressTrack, RoundedCornerShape(12.dp))
+                        .clickable(enabled = !running) { selectedSlots = count }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    RadioButton(selected = selected, onClick = if (running) null else ({ selectedSlots = count }))
+                    Spacer(Modifier.width(8.dp))
+                    Text(totalLabel, color = Color.White, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (running) {
+                Text("Заполнение пула случайным шумом: $progress%", color = Color.White, fontSize = 14.sp)
+                LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
+            } else {
+                TrezerPrimaryButton(
+                    text = "Развернуть пул",
+                    onClick = {
+                        running = true
+                        scope.launch(Dispatchers.IO) {
+                            storage.initializePool(selectedSlots) { pct -> progress = pct }
+                            onCompleted()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+

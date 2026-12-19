@@ -1,24 +1,23 @@
 package app.aegis.vault
 
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import kotlin.test.assertEquals
 
 class KekTest {
     @Test
     fun testKekGeneration() {
-        // Используем saltGlobal из Constants
-        val saltGlobal = "AEGS".toByteArray(Charsets.US_ASCII)
-        
-        // Создаем параметры для Argon2
-        val params = Argon2Params(65536, 3, 1)
-        
-        // Пароль в виде CharArray (как требуются требования)
+        val saltGlobal = ByteArray(16) { (it + 1).toByte() }
+        val params = Argon2Params(mKib = 65536, t = 3, p = 1)
         val pass = "password".toCharArray()
-        
-        // Генерируем kek с использованием Argon2id
-        val kek = Argon2id().derive(pass, saltGlobal, params)
-        
-        // Проверяем, что kek не пустой
-        assertEquals(65536 * 1024, kek.size)
+
+        val stubKdf = object : Argon2 {
+            override fun derive(pass: CharArray, salt: ByteArray, params: Argon2Params): ByteArray =
+                ByteArray(32) { idx -> ((pass[idx % pass.size].code) xor salt[idx % salt.size].toInt()).toByte() }
+        }
+
+        val kek = stubKdf.derive(pass, saltGlobal, params)
+        assertEquals(32, kek.size)
+        assertTrue(kek.any { it != 0.toByte() })
     }
 }

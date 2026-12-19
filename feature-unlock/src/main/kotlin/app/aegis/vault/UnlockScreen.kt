@@ -1,5 +1,6 @@
 package app.aegis.vault
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -9,127 +10,215 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.File
+import kotlinx.coroutines.*
+
+const val READ_UNLOCK_VISIBLE_MS = 2_500L
+
+object UnlockCode {
+    const val OPENED = "001"
+    const val ALREADY_WIPED = "002"
+    const val INVALID_PHRASE = "003"
+    const val CORRUPT = "004"
+    const val DURESS = "005"
+    const val EXCEPTION = "006"
+    const val TIMEOUT = "007"
+    const val START = "008"
+}
+
+private const val FAIL_TEXT = "Не удалось открыть хранилище"
 
 @Composable
 fun UnlockScreen(
-    coordinator: UnlockCoordinator,
-    expectedSeq: Long = 0L,
-    dictionary: List<String> = Mnemonic.BUILTIN_WORDS,
-    onWipeRequested: (onProgress: (Float) -> Unit) -> Unit,
-    onUnlocked: (VaultSession, Long, Boolean) -> Unit
+    coordinator: UnlockCoordinator? = null,
+    multiCoordinator: MultiUnlockCoordinator? = null,
+    expectedSeq: Long = -1L,
+    dictionary: List<String> = Mnemonic.WORDS_LIST,
+    isCryptoLockedAfterSession: Boolean = false,
+    wipeScope: CoroutineScope? = null,
+    showDiagCode: Boolean = false,
+    onBack: () -> Unit = {},
+    onUserActivity: () -> Unit = {},
+    onDiag: (code: String, eventName: String) -> Unit = { _, _ -> },
+    onDiagException: (String, Throwable) -> Unit = { _, _ -> },
+    onCreateNewVault: (() -> Unit)? = null,
+    onWipeRequested: (onProgress: (Float) -> Unit) -> Unit = {},
+    onMultiUnlocked: ((VaultSession, File, ChunkIO, Long, Boolean) -> Unit)? = null,
+    onUnlocked: (VaultSession, Long, Boolean) -> Unit = { _, _, _ -> }
 ) {
-    val buffer = remember { SecureKeyBuffer(128) }
+    val displayNums = remember { (1..7).toList() }
+    val controller = remember(dictionary) { PhraseRowsController(displayNumbers = displayNums, expectedWords = null, dictionary = dictionary) }
+    val proxyBuffer = remember { SecureKeyBuffer(32) }
     var rev by remember { mutableStateOf(0) }
-    var masked by remember { mutableStateOf(true) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var wipingProgress by remember { mutableStateOf<Float?>(null) }
-    var wipedDone by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var failureText by remember { mutableStateOf<String?>(null) }
+    var statusCode by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
-    DisposableEffect(Unit) { onDispose { buffer.wipe() } }
+    fun clearInputs() { controller.wipe(); proxyBuffer.wipe(); rev++ }
+    BackHandler { if (!busy) { if (controller.hasAnyInput()) clearInputs() else onBack() } }
+    DisposableEffect(Unit) { onDispose { controller.wipe(); proxyBuffer.wipe() } }
+    val allValid = remember(rev) { controller.isAllValid() }
 
-    if (wipedDone) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                Text("Хранилище недоступно", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                Text("Контейнер был уничтожен. Создайте новое хранилище.", textAlign = TextAlign.Center)
-            }
-        }
-        return
-    }
-
-    if (wipingProgress != null) {
-        LaunchedEffect(Unit) { onWipeRequested { p -> wipingProgress = p; if (p >= 1.0f) wipedDone = true } }
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                Text("Очистка хранилища...", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(16.dp))
-                LinearProgressIndicator(progress = { (wipingProgress ?: 0f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                Text("${((wipingProgress ?: 0f) * 100).toInt()}%", fontWeight = FontWeight.Bold)
-            }
-        }
-        return
-    }
-
-    Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.SpaceBetween) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Разблокировка хранилища", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Введите фразу из 7 слов через пробел:")
-                SecurePhraseBox(buffer = buffer, revision = rev, masked = masked, placeholder = "7 слов через пробел")
-                TextButton(onClick = { masked = !masked }) { Text(if (masked) "Показать слова" else "Скрыть слова") }
-                if (errorMsg != null) Text(errorMsg!!, color = MaterialTheme.colorScheme.error)
-            }
-            VaultKeyboard(buffer = buffer, revision = rev, dictionary = dictionary, onBufferChanged = { rev++; errorMsg = null }, onSubmit = {
-                val raw = buffer.copyToCharArray()
-                val words = try { MnemonicNormalizer.splitWords(raw) } finally { raw.fill('\u0000') }
-                buffer.wipe(); rev++
-                try {
-                    when (val outcome = coordinator.unlock(words, expectedSeq)) {
-                        is UnlockOutcome.Opened -> onUnlocked(outcome.session, outcome.seq, outcome.stale)
-                        UnlockOutcome.InvalidPhrase -> errorMsg = "Неверная фраза. Повторите ввод."
-                        UnlockOutcome.CorruptContainer -> errorMsg = "Контейнер повреждён или нечитаем."
-                        UnlockOutcome.DuressTriggered -> wipingProgress = 0.01f
-                        UnlockOutcome.AlreadyWiped -> wipedDone = true
+    fun submitPhrase() {
+        if (busy || !controller.isAllValid()) return
+        val words = controller.exportAllWords()
+        busy = true; failureText = null; statusCode = UnlockCode.START; onDiag(UnlockCode.START, "UNLOCK_START")
+        var multiAttempt: MultiVaultStorage.OpenAttempt? = null
+        scope.launch {
+            val startedAt = System.nanoTime() / 1_000_000L
+            var outcome: UnlockOutcome? = null; var failure: Throwable? = null
+            try {
+                outcome = withTimeoutOrNull(20_000L) {
+                    withContext(Dispatchers.Default) {
+                        if (multiCoordinator != null) {
+                            multiAttempt = multiCoordinator.unlock(words, expectedSeq)
+                            multiAttempt!!.outcome
+                        } else {
+                            coordinator!!.unlock(words, expectedSeq)
+                        }
                     }
-                } finally { words.forEach { it.fill('\u0000') } }
-            })
+                }
+            } catch (c: CancellationException) { throw c } catch (t: Throwable) { failure = t } finally { words.forEach { it.fill('\u0000') } }
+            if (outcome !is UnlockOutcome.Opened) {
+                val elapsed = System.nanoTime() / 1_000_000L - startedAt
+                if (elapsed < READ_UNLOCK_VISIBLE_MS) delay(READ_UNLOCK_VISIBLE_MS - elapsed)
+            }
+            when {
+                failure != null -> { statusCode = UnlockCode.EXCEPTION; onDiag(UnlockCode.EXCEPTION, "UNLOCK_EXCEPTION"); onDiagException("UNLOCK_EXCEPTION", failure); clearInputs(); failureText = FAIL_TEXT }
+                outcome == null -> { statusCode = UnlockCode.TIMEOUT; onDiag(UnlockCode.TIMEOUT, "UNLOCK_TIMEOUT"); clearInputs(); failureText = FAIL_TEXT }
+                else -> when (outcome) {
+                    is UnlockOutcome.Opened -> {
+                        statusCode = UnlockCode.OPENED; onDiag(UnlockCode.OPENED, "UNLOCK_SUCCESS"); clearInputs()
+                        val vf = multiAttempt?.vaultFile
+                        val vio = multiAttempt?.io
+                        if (vf != null && vio != null && onMultiUnlocked != null) {
+                            onMultiUnlocked(outcome.session, vf, vio, outcome.seq, outcome.stale)
+                        } else {
+                            onUnlocked(outcome.session, outcome.seq, outcome.stale)
+                        }
+                    }
+                    UnlockOutcome.InvalidPhrase -> { statusCode = UnlockCode.INVALID_PHRASE; onDiag(UnlockCode.INVALID_PHRASE, "UNLOCK_INVALID_PHRASE"); clearInputs(); failureText = FAIL_TEXT }
+                    UnlockOutcome.CorruptContainer -> { statusCode = UnlockCode.CORRUPT; onDiag(UnlockCode.CORRUPT, "UNLOCK_CORRUPT_CONTAINER"); clearInputs(); failureText = FAIL_TEXT }
+                    UnlockOutcome.AlreadyWiped -> { statusCode = UnlockCode.ALREADY_WIPED; onDiag(UnlockCode.ALREADY_WIPED, "UNLOCK_ALREADY_WIPED"); clearInputs(); failureText = FAIL_TEXT }
+                    UnlockOutcome.DuressTriggered -> {
+                        statusCode = UnlockCode.DURESS; onDiag(UnlockCode.DURESS, "UNLOCK_DURESS"); clearInputs()
+                        val done = CompletableDeferred<Unit>()
+                        (wipeScope ?: scope).launch(Dispatchers.IO + NonCancellable) { try { onWipeRequested { _ -> } } finally { done.complete(Unit) } }
+                        done.await(); failureText = FAIL_TEXT
+                    }
+                }
+            }
+            busy = false
         }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().background(TrezerColors.Background).windowInsetsPadding(WindowInsets.navigationBars), verticalArrangement = Arrangement.Bottom) {
+        if (showDiagCode) Text(statusCode ?: "", fontSize = 11.sp, color = TrezerColors.TextCaption, modifier = Modifier.padding(start = 20.dp, top = 8.dp))
+        Spacer(modifier = Modifier.weight(1f))
+        Text("Введите контрольную фразу", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (i in 0 until controller.rowCount) {
+                PhraseCheckRow(i, i + 1, controller, rev, controller.activeRow() == i, { if (!busy) { controller.selectRow(i); rev++; onUserActivity() } }, { controller.toggleVisibility(i); rev++ })
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(30.dp), contentAlignment = Alignment.CenterStart) {
+            if (busy) Column(verticalArrangement = Arrangement.Center) { TrezerProgressBar(progress = null); Text("Загрузка…", fontSize = 13.sp, color = TrezerColors.TextCaption) }
+            else if (failureText != null) Text(failureText!!, fontSize = 13.sp, color = TrezerColors.ErrorRed)
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        TrezerBottomActions(bottomPadding = 0.dp) {
+            if (onCreateNewVault != null && !controller.hasAnyInput()) {
+                TrezerPrimaryButton(text = "Создать хранилище", enabled = !busy, onClick = onCreateNewVault, modifier = Modifier.fillMaxWidth())
+            } else {
+                TrezerSecondaryButton(text = "Назад", enabled = !busy, onClick = { if (controller.hasAnyInput()) clearInputs() else onBack() }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        Spacer(modifier = Modifier.height(28.dp))
+        VaultKeyboard(
+            buffer = proxyBuffer, revision = rev, dictionary = dictionary, mode = PhraseInputMode.Enter, showSpace = false, submitEnabled = allValid && !busy,
+            onNextField = { if (!busy) { controller.moveNext(); rev++ } }, onBackspaceAction = { if (!busy) { controller.onBackspace(); rev++ } }, longPressDeletesWord = true, onLongBackspaceAction = { if (!busy) { controller.onLongBackspace(); rev++ } },
+            onBufferChanged = { if (busy) return@VaultKeyboard; val raw = proxyBuffer.copyToCharArray(); proxyBuffer.wipe(); try { for (ch in raw) if (ch != ' ') controller.onChar(ch) } finally { raw.fill('\u0000') }; rev++; onUserActivity() },
+            onSubmit = { submitPhrase() }
+        )
     }
 }
 
 @Composable
 fun ScreenPinLockOverlay(
-    expectedPin: CharArray,
+    verifier: ScreenLockVerifier = AppScreenLockHolder.getOrCreate(),
+    remainingSecondsProvider: () -> Int = { 180 },
     onUnlocked: () -> Unit,
     onCryptoLock: () -> Unit
 ) {
-    val digits = remember { Layouts.shuffledDigits(Csprng()) }
+    LaunchedEffect(verifier) { if (!verifier.isConfigured()) onUnlocked() }
+    BackHandler { }
+    val digits = remember { listOf('1', '2', '3', '4', '5', '6', '7', '8', '9') }
     val pinBuf = remember { SecureKeyBuffer(6) }
     var rev by remember { mutableStateOf(0) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var secondsLeft by remember { mutableStateOf(remainingSecondsProvider()) }
 
+    LaunchedEffect(Unit) {
+        while (true) { val rem = remainingSecondsProvider(); secondsLeft = rem; if (rem <= 0) { onCryptoLock(); break }; delay(1_000L) }
+    }
     DisposableEffect(Unit) { onDispose { pinBuf.wipe() } }
 
-    fun pushDigit(d: Char) {
-        if (pinBuf.length < 6) {
-            pinBuf.onKey(Key.CharKey(d)); rev++; errorMsg = null
-            if (pinBuf.length == 6) {
-                val entered = pinBuf.copyToCharArray()
-                val ok = entered.contentEquals(expectedPin)
-                entered.fill('\u0000'); pinBuf.wipe(); rev++
-                if (ok) onUnlocked() else errorMsg = "Неверный PIN"
+    val pinScope = rememberCoroutineScope()
+    var verifying by remember { mutableStateOf(false) }
+
+    fun submitPin() {
+        if (verifying || pinBuf.length != 6) return
+        val entered = pinBuf.copyToCharArray()
+        pinBuf.wipe(); rev++; verifying = true
+        pinScope.launch {
+            val res = try { withContext(Dispatchers.Default) { verifier.verify(entered) } } finally { entered.fill('\u0000'); verifying = false }
+            when (res) {
+                ScreenLockVerifier.VerifyOutcome.Valid -> onUnlocked()
+                is ScreenLockVerifier.VerifyOutcome.Invalid -> errorMsg = "Неверный PIN (осталось попыток: ${res.attemptsLeft})"
+                ScreenLockVerifier.VerifyOutcome.NotConfigured -> onUnlocked()
+                ScreenLockVerifier.VerifyOutcome.TooManyAttemptsLocked -> onCryptoLock()
             }
         }
     }
 
-    Surface(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Экран заблокирован", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Введите 6-значный PIN сессии")
+    fun pushDigit(d: Char) {
+        if (verifying || pinBuf.length >= 6) return
+        pinBuf.onKey(Key.CharKey(d)); rev++; errorMsg = null
+        if (pinBuf.length == 6) submitPin()
+    }
+
+    TrezerGearsBackground(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 20.dp, vertical = 24.dp), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("$secondsLeft", fontSize = 48.sp, fontWeight = FontWeight.Bold, color = if (secondsLeft <= 30) TrezerColors.ErrorRed else Color.White)
+                Text("Осталось до блокировки. Введите PIN, чтобы продолжить", fontSize = 14.sp, color = Color.White, textAlign = TextAlign.Center)
                 SecurePhraseBox(buffer = pinBuf, revision = rev, masked = true, placeholder = "••••••")
-                if (errorMsg != null) Text(errorMsg!!, color = MaterialTheme.colorScheme.error)
+                if (errorMsg != null) Text(errorMsg!!, color = TrezerColors.ErrorRed, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 for (row in 0..2) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                        for (col in 0..2) {
-                            val d = digits[row * 3 + col]
-                            PinPadKey(d.toString(), Modifier.weight(1f)) { pushDigit(d) }
-                        }
+                        for (col in 0..2) { val d = digits[row * 3 + col]; PinPadKey(d.toString(), Modifier.weight(1f)) { pushDigit(d) } }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    PinPadKey("Закрыть", Modifier.weight(1f)) { onCryptoLock() }
-                    PinPadKey(digits[9].toString(), Modifier.weight(1f)) { pushDigit(digits[9]) }
-                    PinPadKey("⌫", Modifier.weight(1f)) { pinBuf.onKey(Key.Backspace); rev++ }
+                    PinPadKey("Стереть", Modifier.weight(1f)) { if (!verifying) { pinBuf.onKey(Key.Backspace); rev++; errorMsg = null } }
+                    PinPadKey("0", Modifier.weight(1f)) { pushDigit('0') }
+                    PinPadKey("Ввод", Modifier.weight(1f)) { submitPin() }
                 }
+                Spacer(Modifier.height(4.dp))
+                Button(
+                    onClick = onCryptoLock,
+                    colors = ButtonDefaults.buttonColors(containerColor = TrezerColors.ErrorRed, contentColor = Color.White),
+                    modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp)
+                ) { Text("Заблокировать полностью", color = Color.White, fontWeight = FontWeight.Bold) }
             }
         }
     }
@@ -137,9 +226,7 @@ fun ScreenPinLockOverlay(
 
 @Composable
 private fun PinPadKey(label: String, modifier: Modifier, onClick: () -> Unit) {
-    Box(
-        modifier.defaultMinSize(minHeight = 52.dp).clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) { Text(label, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) }
+    Box(modifier.defaultMinSize(minHeight = 52.dp).clip(RoundedCornerShape(10.dp)).background(Color.White).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(label, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111111))
+    }
 }

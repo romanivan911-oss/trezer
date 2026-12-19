@@ -117,7 +117,7 @@ _Изолированный процесс `:llm` (Android Library): `GemmaServi
 - `platform-llm/src/test/kotlin/app/aegis/vault/llm/GemmaIsolationTest.kt`
 
 ### Модуль `feature-onboarding`
-_Сценарий первого запуска (Android Library + Compose): `OnboardingStateMachine` (`Welcome` -> пословный показ 7 слов -> проверка 3 слов -> второй слот -> создание контейнера), `OnboardingBack`, `OnboardingScreen`._
+_Сценарий первого запуска (Android Library + Compose): `OnboardingStateMachine` (`Welcome` -> пословный показ 7 слов -> проверка 3 слов -> создание контейнера 64 МиБ), `OnboardingBack`, `OnboardingScreen`._
 
 - `feature-onboarding/build.gradle.kts`
 - `feature-onboarding/src/main/kotlin/app/aegis/vault/OnboardingBack.kt`
@@ -238,4 +238,4 @@ fbb8e6d feat(app): wire all 11 modules, add LastSeq and pass full test & securit
 1. Настроить релизную сборку в `app/build.gradle.kts` (`isMinifyEnabled = true`, `isShrinkResources = true`, правила `proguard-rules.pro` для BouncyCastle и Compose) и проверить `app-release.apk` через `scripts/check.sh`.
 2. Подключить внешний проверенный словарь `wordlist_ru.txt` на **7 776** русских существительных через `WordlistValidator.validate(..., expectedCount = 7776)`.
 3. Подключить нативный JNI-движок Gemma 4 внутри `GemmaService` (в изолированном процессе `:llm`) и добавить экран импорта локального файла модели в настройках.
-4. Вынести настройку и смену сессионного 6-значного PIN-кода и резервных/дуресс-слотов (`Slot 1`, `Slot 2`) в UI параметров контейнера.
+4. Вынести настройку и смену сессионного 6-значного PIN-кода и дуресс-слота (`Slot 2`; резервный `Slot 1` удалён) в UI параметров контейнера.

@@ -10,10 +10,12 @@ object VaultInitializer {
         kdf: Argon2,
         aead: Aead,
         random: RandomSource = Csprng(),
-        bucketMiB: Int = 16,
+        bucketMiB: Int = Constants.DEFAULT_BUCKET_MIB,
         argon2Params: Argon2Params = Argon2Params(mKib = 65_536, t = 3, p = 4),
         secondaryPass: CharArray? = null,
         duressPass: CharArray? = null,
+        poolKeyProvider: PoolKeyProvider? = null,
+        createdSeq: Long = System.currentTimeMillis(),
         onProgress: (Int) -> Unit = {}
     ) {
         require(bucketMiB in Constants.BUCKETS_MIB) { "Unsupported bucketMiB: $bucketMiB" }
@@ -33,18 +35,19 @@ object VaultInitializer {
             argon2Params = argon2Params,
             encryptedKey = ByteArray(32)
         ).toBytes()
+        Header.writeCreatedSeq(hb, createdSeq)
         System.arraycopy(baseNonce, 0, hb, 88, 24)
         val geomHash = Header.calculateGeomHash(hb)
         System.arraycopy(geomHash, 0, hb, 24, 32)
 
         try {
-            sealSlot(hb, 0, primaryPass, saltGlobal, argon2Params, geomHash, dek, kdf, aead, random)
+            sealSlot(hb, 0, primaryPass, saltGlobal, argon2Params, geomHash, dek, kdf, aead, random, poolKeyProvider, false)
             onProgress(20)
             if (secondaryPass != null && secondaryPass.isNotEmpty()) {
                 sealSlot(hb, 1, secondaryPass, saltGlobal, argon2Params, geomHash, dek, kdf, aead, random)
             }
             if (duressPass != null && duressPass.isNotEmpty()) {
-                sealSlot(hb, 2, duressPass, saltGlobal, argon2Params, geomHash, WipeMarker.MARKER, kdf, aead, random)
+                sealSlot(hb, 2, duressPass, saltGlobal, argon2Params, geomHash, WipeMarker.MARKER, kdf, aead, random, poolKeyProvider, true)
             }
             onProgress(35)
 
@@ -91,12 +94,14 @@ object VaultInitializer {
 
     private fun sealSlot(
         hb: ByteArray, slotIndex: Int, pass: CharArray, saltGlobal: ByteArray, params: Argon2Params,
-        geomHash: ByteArray, secret32: ByteArray, kdf: Argon2, aead: Aead, random: RandomSource
+        geomHash: ByteArray, secret32: ByteArray, kdf: Argon2, aead: Aead, random: RandomSource,
+        poolKeyProvider: PoolKeyProvider? = null, isDuress: Boolean = false
     ) {
         val kek = kdf.derive(pass, saltGlobal, params)
         try {
             val slot = ByteArray(Constants.SLOT_SIZE).apply { this[0] = 1 }
-            System.arraycopy(random.bytes(32), 0, slot, 4, 32)
+            val v32 = if (poolKeyProvider != null) VaultName.slotTag(poolKeyProvider, saltGlobal, isDuress, pass) else random.bytes(32)
+            System.arraycopy(v32, 0, slot, 4, 32)
             ByteBuffer.wrap(slot, 36, 12).order(ByteOrder.LITTLE_ENDIAN).apply { putInt(params.mKib); putInt(params.t); putInt(params.p) }
             val slotNonce = random.bytes(24)
             System.arraycopy(slotNonce, 0, slot, 48, 24)

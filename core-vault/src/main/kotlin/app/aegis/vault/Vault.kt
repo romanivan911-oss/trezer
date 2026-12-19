@@ -3,11 +3,21 @@ package app.aegis.vault
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import java.nio.ByteOrder
 import java.util.zip.CRC32
 
 object Vault {
     private const val INDEX_CHUNKS = 2
+    @PublishedApi
+    internal val fileMutex = ReentrantLock()
+
+    /**
+     * Шаги 23.5–23.6: общий мьютекс для commit и чтения/копирования файла контейнера.
+     * Работает и при закрытой сессии.
+     */
+    inline fun <T> withStableFile(block: () -> T): T = fileMutex.withLock(block)
     private const val PLAIN_PER_CHUNK = Constants.CHUNK - 16
 
     fun create(file: File, password: ByteArray, randomSource: RandomSource) {
@@ -34,7 +44,7 @@ object Vault {
         object Duress : OpenResult
     }
 
-    fun open(pass: CharArray, io: ChunkIO, kdf: Argon2, aead: Aead, random: RandomSource = Csprng(), expectedSeq: Long = 0L): OpenResult {
+    fun open(pass: CharArray, io: ChunkIO, kdf: Argon2, aead: Aead, random: RandomSource = Csprng(), expectedSeq: Long = -1L): OpenResult {
         val c0 = io.readChunk(0)
         if (c0.size < Constants.HEADER) return OpenResult.Corrupt
         val hb = c0.copyOfRange(0, Constants.HEADER)
@@ -88,10 +98,10 @@ object Vault {
 
         val idxChunks = (idxStart until idxStart + idxCount).toList()
         val session = VaultSession(io, hb, header.geomHash, baseNonce, dek, aead, random, Allocator(io.size(), idx.usedChunks + idxChunks), idx, idxChunks, validSb.seq, activeIsA)
-        return OpenResult.Ok(session, validSb.seq, stale = validSb.seq < expectedSeq)
+        return OpenResult.Ok(session, validSb.seq, stale = if (expectedSeq < 0L) false else validSb.seq < expectedSeq)
     }
 
-    internal fun tryUnwrapSlot(slot: ByteArray, kek: ByteArray, aead: Aead, geomHash: ByteArray, idx: Int): ByteArray? {
+    fun tryUnwrapSlot(slot: ByteArray, kek: ByteArray, aead: Aead, geomHash: ByteArray, idx: Int): ByteArray? {
         if (slot.size != Constants.SLOT_SIZE || (slot[0].toInt() and 0xFF) == 0) return null
         val aad = ByteBuffer.allocate(51).order(ByteOrder.LITTLE_ENDIAN).apply {
             put(Constants.MAGIC.toByteArray(Charsets.UTF_8)); putShort(Constants.VERSION.toShort()); put(idx.toByte()); put(slot, 36, 12); put(geomHash)
@@ -103,12 +113,12 @@ object Vault {
         for (i in 0..7) res[res.size - 8 + i] = (res[res.size - 8 + i].toInt() xor ((counter ushr ((7 - i) * 8)) and 0xFFL).toInt()).toByte()
     }
 
-    internal fun writeHeaderCrc(hb: ByteArray) {
+    fun writeHeaderCrc(hb: ByteArray) {
         val v = CRC32().apply { update(hb, 0, Constants.CRC_AT) }.value.toInt()
         for (i in 0..3) hb[Constants.CRC_AT + i] = ((v shr (i * 8)) and 0xFF).toByte()
     }
 
-    internal fun verifyHeaderCrc(hb: ByteArray): Boolean {
+    fun verifyHeaderCrc(hb: ByteArray): Boolean {
         if (hb.size < Constants.HEADER) return false
         val v = CRC32().apply { update(hb, 0, Constants.CRC_AT) }.value.toInt()
         var exp = 0
@@ -123,7 +133,19 @@ class VaultSession(
     private var currentIndex: VaultIndex, private var currentIndexChunks: List<Int>, var seq: Long, private var activeSbIsA: Boolean
 ) {
     companion object { private const val INDEX_CHUNKS = 2; private const val PLAIN_PER_CHUNK = Constants.CHUNK - 16 }
-    fun listEntries(): List<VaultEntry> = currentIndex.entries.filter { !it.deleted }
+    fun listEntries(): List<VaultEntry> = currentIndex.entries.filter { !it.deleted && it.name != VaultSettings.ENTRY_NAME }
+
+    fun readSettings(): VaultSettings {
+        val raw = readFile(VaultSettings.ENTRY_NAME) ?: return VaultSettings()
+        return try { VaultSettings.decode(raw) } finally { raw.fill(0) }
+    }
+
+    fun saveSettings(settings: VaultSettings): CommitResult {
+        val data = VaultSettings.encode(settings)
+        return try {
+            commit(listOf(CommitFile(VaultSettings.ENTRY_NAME, VaultSettings.ENTRY_FORMAT, data, System.currentTimeMillis())))
+        } finally { data.fill(0) }
+    }
 
     fun readFile(name: String): ByteArray? {
         val entry = currentIndex.entries.firstOrNull { !it.deleted && it.name == name } ?: return null
@@ -137,7 +159,7 @@ class VaultSession(
         return out
     }
 
-    fun commit(files: List<CommitFile>, deletedNames: Set<String> = emptySet()): CommitResult {
+    fun commit(files: List<CommitFile>, deletedNames: Set<String> = emptySet()): CommitResult = Vault.withStableFile {
         val needs = files.map { if (it.data.isEmpty()) 0 else (it.data.size + PLAIN_PER_CHUNK - 1) / PLAIN_PER_CHUNK }
         val totalReq = needs.sum() + INDEX_CHUNKS
         if (allocator.freeCount() < totalReq) return CommitResult.OutOfSpace
@@ -192,6 +214,7 @@ class VaultSession(
         System.arraycopy(sbBytes, 0, hb, if (activeSbIsA) Constants.SB_B_AT else Constants.SB_A_AT, Constants.SB_SIZE)
         Vault.writeHeaderCrc(hb)
         val c0 = io.readChunk(0).copyOf()
+        hb.fill(0, 2048, 2112)
         System.arraycopy(hb, 0, c0, 0, Constants.HEADER)
         io.writeChunk(0, c0)
         fixate()
@@ -222,6 +245,163 @@ class VaultSession(
         if (tgtChunks <= curChunks) return false
         for (i in curChunks until tgtChunks) Garbage.fillFreeChunk(i, dek, geomHash, baseNonce, random, aead, io)
         fixate(); allocator.onGrow(tgtChunks.toLong() * Constants.CHUNK); return true
+    }
+
+
+    sealed interface SlotOpResult {
+        object Ok : SlotOpResult
+        object InvalidCurrentPhrase : SlotOpResult
+        object SameAsPrimary : SlotOpResult
+    }
+
+    fun isSlotConfigured(slotIndex: Int): Boolean {
+        if (slotIndex !in 0 until Constants.SLOT_COUNT) return false
+        val off = 128 + slotIndex * Constants.SLOT_SIZE
+        return (hb[off].toInt() and 0xFF) != 0
+    }
+
+    /**
+     * Шаг 22.6: атомарная смена/установка слота с защитой от сбоя питания:
+     * 1) запись нового слота в свободный staging-слот 3 -> CRC -> fsync;
+     * 2) запись в целевой слот targetIndex -> CRC -> fsync;
+     * 3) затирание staging-слота 3 -> CRC -> fsync.
+     */
+    var poolKeyProvider: PoolKeyProvider? = null
+
+    fun setSlotAtomic(
+        targetIndex: Int,
+        newPass: CharArray,
+        kdf: Argon2,
+        params: Argon2Params = Header.fromBytes(hb).argon2Params,
+        isDuress: Boolean = false
+    ) = Vault.withStableFile {
+        require(targetIndex == 0 || targetIndex == 2) { "Целевой слот должен быть 0 или 2" }
+        val saltGlobal = hb.copyOfRange(56, 72)
+        val secret32 = if (isDuress) WipeMarker.MARKER else dek
+        val newSlotBytes = sealSlotBytes(targetIndex, newPass, saltGlobal, params, secret32, kdf)
+        val stagingSlotBytes = sealSlotBytes(3, newPass, saltGlobal, params, secret32, kdf)
+
+        val offTarget = 128 + targetIndex * Constants.SLOT_SIZE
+        val offStaging = 128 + 3 * Constants.SLOT_SIZE
+
+        // Шаг 1: запись в свободный слот 3
+        System.arraycopy(stagingSlotBytes, 0, hb, offStaging, Constants.SLOT_SIZE)
+        flushHeaderChunk()
+
+        // Шаг 2: запись в целевой слот
+        System.arraycopy(newSlotBytes, 0, hb, offTarget, Constants.SLOT_SIZE)
+        flushHeaderChunk()
+
+        // Шаг 3: очистка временного слота 3
+        hb.fill(0, offStaging, offStaging + Constants.SLOT_SIZE)
+        flushHeaderChunk()
+    }
+
+    fun changePrimaryPassphrase(
+        currentPass: CharArray,
+        newPass: CharArray,
+        kdf: Argon2,
+        params: Argon2Params = Header.fromBytes(hb).argon2Params
+    ): SlotOpResult = Vault.withStableFile {
+        val saltGlobal = hb.copyOfRange(56, 72)
+        val curKek = kdf.derive(currentPass, saltGlobal, params)
+        val verified = try {
+            val unwrapped = Vault.tryUnwrapSlot(hb.copyOfRange(128, 128 + Constants.SLOT_SIZE), curKek, aead, geomHash, 0)
+            val ok = unwrapped != null && unwrapped.contentEquals(dek)
+            unwrapped?.fill(0)
+            ok
+        } finally {
+            curKek.fill(0)
+        }
+        if (!verified) return@withStableFile SlotOpResult.InvalidCurrentPhrase
+        setSlotAtomic(targetIndex = 0, newPass = newPass, kdf = kdf, params = params, isDuress = false)
+        SlotOpResult.Ok
+    }
+
+    /**
+     * Шаг 22.5: запрет сделать дуресс-фразу равной основной (сравнение после Argon2id по KEK).
+     */
+    fun setDuressPassphrase(
+        primaryPass: CharArray,
+        duressPass: CharArray,
+        kdf: Argon2,
+        params: Argon2Params = Header.fromBytes(hb).argon2Params
+    ): SlotOpResult = Vault.withStableFile {
+        val saltGlobal = hb.copyOfRange(56, 72)
+        val primaryKek = kdf.derive(primaryPass, saltGlobal, params)
+        val duressKek = kdf.derive(duressPass, saltGlobal, params)
+        try {
+            if (primaryKek.contentEquals(duressKek)) {
+                return@withStableFile SlotOpResult.SameAsPrimary
+            }
+        } finally {
+            primaryKek.fill(0)
+            duressKek.fill(0)
+        }
+        setSlotAtomic(targetIndex = 2, newPass = duressPass, kdf = kdf, params = params, isDuress = true)
+        SlotOpResult.Ok
+    }
+
+    fun clearSlotAtomic(targetIndex: Int) = Vault.withStableFile {
+        require(targetIndex == 2) { "Удалять можно только дуресс-слот (2)" }
+        val off = 128 + targetIndex * Constants.SLOT_SIZE
+        hb.fill(0, off, off + Constants.SLOT_SIZE)
+        flushHeaderChunk()
+    }
+
+    fun readScreenLockCredentials(): Pair<ByteArray, ByteArray>? {
+        val salt = hb.copyOfRange(2048, 2080)
+        val hash = hb.copyOfRange(2080, 2112)
+        if (salt.all { it == 0.toByte() } && hash.all { it == 0.toByte() }) return null
+        return salt to hash
+    }
+
+    /**
+     * Шаг 18В.2: PIN-верификатор живёт только в RAM и не пишется в заголовок контейнера.
+     */
+    fun updateScreenLockCredentials(newPin: CharArray, kdf: Argon2) {
+        newPin.fill('\u0000')
+    }
+
+    private fun sealSlotBytes(
+        slotIndex: Int,
+        pass: CharArray,
+        saltGlobal: ByteArray,
+        params: Argon2Params,
+        secret32: ByteArray,
+        kdf: Argon2
+    ): ByteArray {
+        val kek = kdf.derive(pass, saltGlobal, params)
+        try {
+            val slot = ByteArray(Constants.SLOT_SIZE).apply { this[0] = 1 }
+            val kp = poolKeyProvider
+            val v32 = if (kp != null) VaultName.slotTag(kp, saltGlobal, secret32 === WipeMarker.MARKER, pass) else if (secret32 === WipeMarker.MARKER) VaultName.duressVerifier(saltGlobal, pass) else random.bytes(32)
+            System.arraycopy(v32, 0, slot, 4, 32)
+            ByteBuffer.wrap(slot, 36, 12).order(ByteOrder.LITTLE_ENDIAN).apply {
+                putInt(params.mKib); putInt(params.t); putInt(params.p)
+            }
+            val slotNonce = random.bytes(24)
+            System.arraycopy(slotNonce, 0, slot, 48, 24)
+            val aad = ByteBuffer.allocate(51).order(ByteOrder.LITTLE_ENDIAN).apply {
+                put(Constants.MAGIC.toByteArray(Charsets.UTF_8))
+                putShort(Constants.VERSION.toShort())
+                put(slotIndex.toByte())
+                put(slot, 36, 12)
+                put(geomHash)
+            }.array()
+            System.arraycopy(aead.seal(kek, slotNonce, secret32, aad), 0, slot, 72, 48)
+            return slot
+        } finally {
+            kek.fill(0)
+        }
+    }
+
+    private fun flushHeaderChunk() {
+        Vault.writeHeaderCrc(hb)
+        val c0 = io.readChunk(0)
+        System.arraycopy(hb, 0, c0, 0, Constants.HEADER)
+        io.writeChunk(0, c0)
+        fixate()
     }
 
     fun close() { dek.fill(0); baseNonce.fill(0) }

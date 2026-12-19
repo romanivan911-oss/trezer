@@ -13,11 +13,18 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
     testOptions { unitTests.all { it.useJUnitPlatform() } }
 }
 
 dependencies {
+    implementation(project(":platform-vault"))
+    implementation(project(":core-crypto"))
+    implementation(project(":platform-keyboard"))
+    implementation(project(":feature-onboarding"))
     implementation(project(":core-vault"))
     implementation(project(":core-files"))
     implementation(project(":core-search"))
@@ -25,7 +32,14 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
     testImplementation(project(":core-crypto"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }

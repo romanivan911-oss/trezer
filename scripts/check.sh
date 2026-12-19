@@ -9,20 +9,49 @@ if [ -f "app/src/main/AndroidManifest.xml" ]; then
         echo "ОШИБКА: Обнаружено запрещённое разрешение INTERNET в AndroidManifest.xml!"
         exit 1
     fi
-    PERM_COUNT=$(grep -c "<uses-permission" app/src/main/AndroidManifest.xml || true)
-    if [ "$PERM_COUNT" -ne 2 ]; then
-        echo "ОШИБКА: В AndroidManifest.xml должно быть ровно 2 разрешения (RECORD_AUDIO и CAMERA), найдено: $PERM_COUNT"
+    PERM_COUNT=$(grep "<uses-permission" app/src/main/AndroidManifest.xml | grep -v "tools:node" | wc -l | tr -d " ")
+    if [ "$PERM_COUNT" -ne 1 ]; then
+        echo "ОШИБКА: В AndroidManifest.xml должно быть ровно 1 разрешение (RECORD_AUDIO), найдено: $PERM_COUNT"
+        exit 1
+    fi
+    if ! grep -q "android.permission.RECORD_AUDIO" app/src/main/AndroidManifest.xml; then
+        echo "ОШИБКА: В AndroidManifest.xml отсутствует обязательное разрешение RECORD_AUDIO!"
         exit 1
     fi
 fi
 
-# 2. Если передан путь к релизному APK — проверяем через aapt dump permissions
-if [ "${1:-}" != "" ] && [ -f "$1" ] && command -v aapt >/dev/null 2>&1; then
-    APK_PERMS=$(aapt dump permissions "$1" | grep "^uses-permission:" | wc -l)
-    if [ "$APK_PERMS" -ne 2 ]; then
-        echo "ОШИБКА: Релизный APK содержит $APK_PERMS разрешений вместо 2!"
+# 2. Если передан путь к релизному APK — проверяем через aapt dump permissions и badging
+if [ "${1:-}" != "" ] && [ -f "$1" ]; then
+    AAPT_BIN=$(command -v aapt 2>/dev/null || true)
+    if [ -z "$AAPT_BIN" ] && [ -f "local.properties" ]; then
+        SDK_DIR=$(grep "^sdk.dir=" local.properties | cut -d'=' -f2- | tr -d '\r' | sed 's|\\\\|/|g' | sed 's|\\:|:|g')
+        if [ -n "$SDK_DIR" ] && [ -d "$SDK_DIR/build-tools" ]; then
+            AAPT_BIN=$(find "$SDK_DIR/build-tools" -name "aapt.exe" -o -name "aapt" 2>/dev/null | sort -V | tail -n 1 || true)
+        fi
+    fi
+    if [ -z "$AAPT_BIN" ]; then
+        echo "ОШИБКА: Утилита aapt не найдена ни в PATH, ни в Android SDK (local.properties)!"
         exit 1
     fi
+    APK_PERMS_LIST=$("$AAPT_BIN" dump permissions "$1" | grep "^uses-permission:" || true)
+    APK_PERMS=$(echo "$APK_PERMS_LIST" | grep -c "^uses-permission:" || true)
+    if [ "$APK_PERMS" -ne 1 ]; then
+        echo "ОШИБКА: APK содержит $APK_PERMS разрешений вместо 1!"
+        exit 1
+    fi
+    if ! echo "$APK_PERMS_LIST" | grep -q "android.permission.RECORD_AUDIO"; then
+        echo "ОШИБКА: APK не содержит разрешение android.permission.RECORD_AUDIO!"
+        exit 1
+    fi
+    if echo "$APK_PERMS_LIST" | grep -q "android.permission.INTERNET"; then
+        echo "ОШИБКА: APK содержит запрещённое разрешение INTERNET!"
+        exit 1
+    fi
+    if "$AAPT_BIN" dump badging "$1" | grep -q "application-debuggable"; then
+        echo "ОШИБКА: Релизный APK собран с флагом debuggable=true!"
+        exit 1
+    fi
+    echo "APK проверен ($1): 1 разрешение (RECORD_AUDIO), INTERNET отсутствует, debuggable=false."
 fi
 
 # 3. Запрет импортов android.* в чистых модулях ядра core-*
@@ -32,7 +61,7 @@ if grep -rn "^import android\." core-*/src/main 2>/dev/null; then
 fi
 
 # 4. Запрет привязки ключей к биометрии или Keystore (setUserAuthenticationRequired, BiometricPrompt)
-if grep -rnE "setUserAuthenticationRequired|BiometricPrompt" core-* platform-* feature-* app 2>/dev/null; then
+if grep -rnE "setUserAuthenticationRequired|BiometricPrompt" core-*/src platform-*/src feature-*/src app/src 2>/dev/null; then
     echo "ОШИБКА: Обнаружены запрещённые вызовы биометрии / Keystore!"
     exit 1
 fi
@@ -66,6 +95,27 @@ if [ -f "$CONST_FILE" ] && [ -f "$CHEAT_FILE" ]; then
     grep -q 'const val SB_B_AT = 1536' "$CONST_FILE" && grep -q 'SB_B_AT 1536' "$CHEAT_FILE" || { echo "ОШИБКА: Расхождение SB_B_AT"; exit 1; }
     grep -q 'const val CRC_AT = 8188' "$CONST_FILE" && grep -q 'CRC_AT 8188' "$CHEAT_FILE" || { echo "ОШИБКА: Расхождение CRC_AT"; exit 1; }
     grep -q 'BUCKETS_MIB = listOf(16, 64, 256)' "$CONST_FILE" && grep -q '16 / 64 / 256 МиБ' "$CHEAT_FILE" || { echo "ОШИБКА: Расхождение BUCKETS_MIB"; exit 1; }
+fi
+
+# 8. Запрет использования камеры (android.hardware.camera, Camera2, CameraX, androidx.camera, MediaStore.ACTION_IMAGE_CAPTURE)
+if grep -rnE "android\.hardware\.camera|Camera2|CameraX|androidx\.camera|MediaStore\.ACTION_IMAGE_CAPTURE" core-*/src platform-*/src feature-*/src app/src 2>/dev/null; then
+    echo "ОШИБКА: Обнаружены запрещённые упоминания/API камеры в модулях проекта!"
+    exit 1
+fi
+
+# 9. Внешняя проверка словаря wordlist_ru.txt (шаг 20.14)
+bash "$(dirname "$0")/check-wordlist.sh"
+
+# 10. Проверка продуктового имени «Трейзер» и отсутствия старых имён в APK (шаг 18Е.13)
+if [ "${1:-}" != "" ] && [ -f "$1" ] && [ -n "${AAPT_BIN:-}" ]; then
+    if ! "$AAPT_BIN" dump badging "$1" | grep -q "application-label:'Трейзер'"; then
+        echo "ОШИБКА: Ярлык приложения в APK не равен 'Трейзер'!"
+        exit 1
+    fi
+    if "$AAPT_BIN" dump strings "$1" | grep -Eq "Оберег|Aegis Vault"; then
+        echo "ОШИБКА: В строках APK обнаружено устаревшее название ('Оберег' или 'Aegis Vault')!"
+        exit 1
+    fi
 fi
 
 echo "УСПЕХ: Все архитектурные проверки пройдены чисто!"
