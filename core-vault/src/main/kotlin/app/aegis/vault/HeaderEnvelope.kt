@@ -69,19 +69,22 @@ object HeaderEnvelope {
     }
 
     fun seal(plainHeader8192: ByteArray, fileIndex: Int, provider: PoolKeyProvider, aead: Aead, random: RandomSource): ByteArray {
+        val key = deriveMaskKey(provider)
+        return try { sealWithKey(plainHeader8192, fileIndex, key, aead, random) } finally { key.fill(0) }
+    }
+
+    fun sealWithKey(plainHeader8192: ByteArray, fileIndex: Int, maskKey: ByteArray, aead: Aead, random: RandomSource): ByteArray {
         val pt = plainHeader8192.copyOf(Constants.HEADER)
         scrubUnusedZones(pt, random)
         Vault.writeHeaderCrc(pt)
         val nonce = random.bytes(Constants.ENVELOPE_NONCE_SIZE)
-        val key = deriveMaskKey(provider)
         return try {
-            val ctAndTag = aead.seal(key, nonce, pt, aadForIndex(fileIndex))
+            val ctAndTag = aead.seal(maskKey, nonce, pt, aadForIndex(fileIndex))
             ByteArray(Constants.ENVELOPE_TOTAL_SIZE).apply {
                 System.arraycopy(nonce, 0, this, 0, Constants.ENVELOPE_NONCE_SIZE)
                 System.arraycopy(ctAndTag, 0, this, Constants.ENVELOPE_NONCE_SIZE, ctAndTag.size)
             }
         } finally {
-            key.fill(0)
             pt.fill(0)
         }
     }

@@ -171,7 +171,6 @@ class VaultSession(
         val newIdxChunks = listOf(pairStart, pairStart + 1)
         freeList.removeAll(newIdxChunks)
         val dataPool = pickRandom(freeList, needs.sum()) ?: return CommitResult.OutOfSpace
-        allocator.allocate(totalReq) ?: return CommitResult.OutOfSpace
 
         val replaced = files.map { it.name }.toSet() + deletedNames
         val obsolete = mutableListOf<Int>()
@@ -199,6 +198,7 @@ class VaultSession(
         val hash = Sha256Digest().sha256(encoded)
         val padded = ByteArray(INDEX_CHUNKS * PLAIN_PER_CHUNK)
         if (encoded.size + 4 > padded.size) return CommitResult.OutOfSpace
+        allocator.allocate(totalReq) ?: return CommitResult.OutOfSpace
         ByteBuffer.wrap(padded, 0, 4).order(ByteOrder.LITTLE_ENDIAN).putInt(encoded.size)
         System.arraycopy(encoded, 0, padded, 4, encoded.size)
         for (p in 0 until INDEX_CHUNKS) {
@@ -358,7 +358,7 @@ class VaultSession(
     }
 
     /**
-     * Шаг 18В.2: PIN-верификатор живёт только в RAM и не пишется в заголовок контейнера.
+     * PIN-верификатор экранного замка живёт в RAM, а значение PIN сохраняется в зашифрованной записи __settings внутри контейнера.
      */
     fun updateScreenLockCredentials(newPin: CharArray, kdf: Argon2) {
         newPin.fill('\u0000')
