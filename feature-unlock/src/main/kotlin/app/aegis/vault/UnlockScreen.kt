@@ -119,19 +119,7 @@ fun UnlockScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().background(TrezerColors.Background).statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars), verticalArrangement = Arrangement.Bottom) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            TextButton(
-                onClick = { if (!busy) { if (controller.hasAnyInput()) clearInputs() else onBack() } },
-                enabled = !busy
-            ) {
-                Text("← Назад", color = Color.White)
-            }
-            if (showDiagCode) Text(statusCode ?: "", fontSize = 11.sp, color = Color.White, modifier = Modifier.padding(end = 12.dp))
-        }
+        if (showDiagCode) Text(statusCode ?: "", fontSize = 11.sp, color = Color.White, modifier = Modifier.padding(start = 20.dp, top = 8.dp))
         Spacer(modifier = Modifier.weight(1f))
         Text("Введите контрольную фразу", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
