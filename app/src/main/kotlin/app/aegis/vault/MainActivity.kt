@@ -172,7 +172,8 @@ private fun AegisRootScaffold(
             onDiagException = { name, t -> runCatching { DiagnosticLog.exception(DiagnosticLog.Event.valueOf(name), t) } },
             isCryptoLockedAfterSession = lockController.lastLockReason() != null,
             onCreateNewVault = { creatingVault = true },
-            onMultiUnlocked = { s, file, io, _, st ->
+            onMultiUnlocked = { s, file, io, openedSeq, st ->
+                if (!st) storage.recordSeqForFile(file, openedSeq)
                 staleBanner = st; activeVaultFile = file; activeIo = io; AppLockHolder.activeVaultFile = file; AppLockHolder.activeIo = io
                 val loaded = s.readSettings(); vaultSettings = loaded; AppLockHolder.vaultSettings = loaded; lockController.applyVaultSettings(loaded); if (loaded.pinCode.length == 6) { val pc = loaded.pinCode.toCharArray(); try { AppScreenLockHolder.getOrCreate().setPin(pc) } finally { pc.fill('\u0000') } }
                 val pr = WhisperPreset.byId(loaded.whisperPresetId); if (WhisperModelStore.isInstalled(ctx, pr)) { whisperEngine.selectPreset(pr); activePreset = pr }

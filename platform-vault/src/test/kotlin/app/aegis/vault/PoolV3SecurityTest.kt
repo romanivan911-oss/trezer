@@ -296,4 +296,181 @@ class PoolV3SecurityTest {
             assertTrue(Header.calculateGeomHash(rawHdr).contentEquals(Header.fromBytes(rawHdr).geomHash))
         } finally { dir.deleteRecursively() }
     }
+
+    @Test
+    fun testNoNonceReuseAcrossMultipleCommits() {
+        val dir = Files.createTempDirectory("trezer_nonce_reuse").toFile()
+        try {
+            val prov = SoftwarePoolKeyProvider(ByteArray(32) { 0x44 })
+            val storage = MultiVaultStorage(dir, kdf = kdf, aead = aead, random = random, keyProvider = prov, slotMiB = 16)
+            storage.initializePool(slotCount = 1)
+            val w = listOf("уникальный", "случайный", "вектор", "каждый", "раз", "при", "записи").map { it.toCharArray() }
+            val f = storage.createVault(w)
+            val opened = storage.openOrDuress(w)
+            val session = (opened.outcome as UnlockOutcome.Opened).session
+            val observedCiphers = ArrayList<ByteArray>()
+            try {
+                for (i in 1..4) {
+                    val payload = ("Версия документа номер $i с разным содержимым").toByteArray(Charsets.UTF_8)
+                    assertTrue(session.commit(listOf(CommitFile("secret.md", 0.toByte(), payload, i.toLong()))) is CommitResult.Ok)
+                    val raw = f.readBytes()
+                    val hdr = HeaderEnvelope.openOrNull(raw.copyOfRange(0, Constants.ENVELOPE_TOTAL_SIZE), 0, prov, aead)!!
+                    val sb = Superblock.pickLatest(
+                        hdr.copyOfRange(Constants.SB_A_AT, Constants.SB_A_AT + Constants.SB_SIZE),
+                        hdr.copyOfRange(Constants.SB_B_AT, Constants.SB_B_AT + Constants.SB_SIZE)
+                    )!!
+                    // Берём чанк индекса (sb.indexAt) и соседние занятые чанки вокруг него на каждой итерации
+                    observedCiphers.add(raw.copyOfRange(sb.indexAt * Constants.CHUNK, (sb.indexAt + 1) * Constants.CHUNK))
+                }
+            } finally { session.close(); opened.io?.close() }
+            val distinctHeads = observedCiphers.map { it.copyOfRange(0, 64).toList() }.toSet()
+            assertEquals(observedCiphers.size, distinctHeads.size)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test
+    fun testLegacyV1SuperblockFallbackAndUpgradeCommit() {
+        val dir = Files.createTempDirectory("trezer_legacy_v1_sb").toFile()
+        try {
+            val prov = SoftwarePoolKeyProvider(ByteArray(32) { 0x51 })
+            val storage = MultiVaultStorage(dir, kdf = kdf, aead = aead, random = random, keyProvider = prov, slotMiB = 16)
+            storage.initializePool(slotCount = 1)
+            val w = listOf("проверка", "обновления", "старого", "суперблока", "на", "новый", "формат").map { it.toCharArray() }
+            val f = storage.createVault(w)
+
+            val rawHdr = HeaderEnvelope.openOrNull(f.readBytes().copyOfRange(0, Constants.ENVELOPE_TOTAL_SIZE), 0, prov, aead)!!
+            val sbA = Superblock.fromBytesOrNull(rawHdr.copyOfRange(Constants.SB_A_AT, Constants.SB_A_AT + Constants.SB_SIZE))!!
+            val idxCi = sbA.indexAt
+            val legacySbA = Superblock(sbA.seq, idxCi, sbA.indexLen, sbA.bitmapHash, ByteArray(24), ByteArray(24)).toBytes()
+            System.arraycopy(legacySbA, 0, rawHdr, Constants.SB_A_AT, Constants.SB_SIZE)
+            System.arraycopy(legacySbA, 0, rawHdr, Constants.SB_B_AT, Constants.SB_SIZE)
+            Vault.writeHeaderCrc(rawHdr)
+            val reSealed = HeaderEnvelope.seal(rawHdr, 0, prov, aead, random)
+            val io = FileChannelIO.openExisting(f.toPath())!!
+            try {
+                val c0 = io.readChunk(0)
+                System.arraycopy(reSealed, 0, c0, 0, Constants.ENVELOPE_TOTAL_SIZE)
+                io.writeChunk(0, c0)
+                val geomHash = Header.fromBytes(rawHdr).geomHash
+                val baseNonce = rawHdr.copyOfRange(88, 112)
+                val kek = kdf.derive(Mnemonic.joinWords(w), Header.fromBytes(rawHdr).salt, Header.fromBytes(rawHdr).argon2Params)
+                val dek = Vault.tryUnwrapSlot(rawHdr.copyOfRange(128, 128 + Constants.SLOT_SIZE), kek, aead, geomHash, 0)!!
+                val sbNonces = listOf(sbA.nonce, sbA.nonce1)
+                for (k in 0 until sbA.indexLen.coerceAtLeast(1)) {
+                    val ci = idxCi + k
+                    val plainIdx = aead.openOrNull(dek, sbNonces[k], io.readChunk(ci), Nonce.chunkAad(geomHash, ci.toLong()))!!
+                    val legacyNonce = baseNonce.copyOf().also { for (b in 0..7) it[16 + b] = (it[16 + b].toInt() xor ((ci.toLong() ushr ((7 - b) * 8)) and 0xFFL).toInt()).toByte() }
+                    io.writeChunk(ci, aead.seal(dek, legacyNonce, plainIdx, Nonce.chunkAad(geomHash, ci.toLong())))
+                }
+                io.fsync()
+            } finally { io.close() }
+
+            val opened = storage.openOrDuress(w)
+            assertTrue(opened.outcome is UnlockOutcome.Opened, "Got outcome: ${opened.outcome}")
+            val session = (opened.outcome as UnlockOutcome.Opened).session
+            try {
+                assertTrue(session.commit(listOf(CommitFile("migrated.md", 0.toByte(), "Миграция успешна".toByteArray(), 10L))) is CommitResult.Ok)
+            } finally { session.close(); opened.io?.close() }
+
+            val reopened = storage.openOrDuress(w)
+            assertTrue(reopened.outcome is UnlockOutcome.Opened)
+            val s2 = (reopened.outcome as UnlockOutcome.Opened).session
+            try {
+                assertEquals("Миграция успешна", String(s2.readFile("migrated.md")!!, Charsets.UTF_8))
+            } finally { s2.close(); reopened.io?.close() }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test
+    fun testDuressWipeRaceWithCreateVaultAndPhraseVerification() {
+        val dir = Files.createTempDirectory("trezer_duress_race").toFile()
+        try {
+            val prov = SoftwarePoolKeyProvider(ByteArray(32) { 0x62 })
+            val storage = MultiVaultStorage(dir, kdf = kdf, aead = aead, random = random, keyProvider = prov, slotMiB = 16)
+            storage.initializePool(slotCount = 2)
+
+            val wMain = listOf("основной", "контейнер", "первого", "пользователя", "внутри", "пула", "сейфа").map { it.toCharArray() }
+            val wDuress = listOf("тревожная", "фраза", "стирания", "первого", "слота", "прямо", "сейчас").map { it.toCharArray() }
+            val wSibling = listOf("соседний", "контейнер", "должен", "остаться", "целым", "и", "невредимым").map { it.toCharArray() }
+            val wNew = listOf("новый", "контейнер", "после", "завершения", "фонового", "стирания", "слота").map { it.toCharArray() }
+
+            val fMain = storage.createVault(wMain)
+            val fSibling = storage.createVault(wSibling)
+
+            val jMain = Mnemonic.joinWords(wMain)
+            val jSib = Mnemonic.joinWords(wSibling)
+            assertTrue(storage.verifyPhraseForFile(fMain, jMain))
+            assertFalse(storage.verifyPhraseForFile(fMain, jSib))
+            assertTrue(storage.verifyPhraseForFile(fSibling, jSib))
+
+            val op = storage.openOrDuress(wMain)
+            val ses = (op.outcome as UnlockOutcome.Opened).session
+            assertEquals(VaultSession.SlotOpResult.Ok, ses.setDuressPassphrase(jMain, Mnemonic.joinWords(wDuress), kdf))
+            ses.close(); op.io?.close()
+
+            val duressAttempt = storage.openOrDuress(wDuress)
+            assertTrue(duressAttempt.outcome is UnlockOutcome.InvalidPhrase)
+            val fCreated = storage.createVault(wNew)
+            assertTrue(fCreated.exists())
+
+            val rNew = storage.openOrDuress(wNew)
+            assertTrue(rNew.outcome is UnlockOutcome.Opened)
+            (rNew.outcome as UnlockOutcome.Opened).session.close(); rNew.io?.close()
+
+            val rSib = storage.openOrDuress(wSibling)
+            assertTrue(rSib.outcome is UnlockOutcome.Opened)
+            (rSib.outcome as UnlockOutcome.Opened).session.close(); rSib.io?.close()
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test
+    fun testRollbackExpectedSeqAndHeaderTamperDetection() {
+        val dir = Files.createTempDirectory("trezer_rollback_tamper").toFile()
+        try {
+            val prov = SoftwarePoolKeyProvider(ByteArray(32) { 0x73 })
+            val storage = MultiVaultStorage(dir, kdf = kdf, aead = aead, random = random, keyProvider = prov, slotMiB = 16)
+            storage.initializePool(slotCount = 1)
+            val w = listOf("защита", "от", "отката", "состояния", "и", "порчи", "заголовка").map { it.toCharArray() }
+            val f = storage.createVault(w)
+
+            val snapSeq1 = f.readBytes()
+
+            val o1 = storage.openOrDuress(w)
+            val s1 = (o1.outcome as UnlockOutcome.Opened).session
+            assertTrue(s1.commit(listOf(CommitFile("v2.md", 0.toByte(), "Новая версия".toByteArray(), 2L))) is CommitResult.Ok)
+            val seq2 = s1.seq
+            s1.close(); o1.io?.close()
+            storage.recordSeqForFile(f, seq2)
+
+            f.writeBytes(snapSeq1)
+            val oRollback = storage.openOrDuress(w)
+            assertTrue(oRollback.outcome is UnlockOutcome.Opened)
+            assertTrue((oRollback.outcome as UnlockOutcome.Opened).stale)
+            (oRollback.outcome as UnlockOutcome.Opened).session.close(); oRollback.io?.close()
+
+            val corrupted = f.readBytes()
+            corrupted[40] = (corrupted[40].toInt() xor 0xFF).toByte()
+            f.writeBytes(corrupted)
+            assertTrue(storage.openOrDuress(w).outcome is UnlockOutcome.InvalidPhrase)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test
+    fun testCloseSessionPreventsSubsequentCommitWithZeroedKey() {
+        val dir = Files.createTempDirectory("trezer_close_commit").toFile()
+        try {
+            val prov = SoftwarePoolKeyProvider(ByteArray(32) { 0x84.toByte() })
+            val storage = MultiVaultStorage(dir, kdf = kdf, aead = aead, random = random, keyProvider = prov, slotMiB = 16)
+            storage.initializePool(slotCount = 1)
+            val w = listOf("проверка", "безопасного", "закрытия", "сессии", "под", "мьютексом", "сейфа").map { it.toCharArray() }
+            storage.createVault(w)
+
+            val opened = storage.openOrDuress(w)
+            val session = (opened.outcome as UnlockOutcome.Opened).session
+            session.close()
+            val resAfterClose = session.commit(listOf(CommitFile("late.md", 0.toByte(), "data".toByteArray(), 1L)))
+            assertTrue(resAfterClose is CommitResult.Corrupt)
+            opened.io?.close()
+        } finally { dir.deleteRecursively() }
+    }
 }

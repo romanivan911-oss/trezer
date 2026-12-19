@@ -74,8 +74,12 @@ class WhisperEngine(private val context: Context) {
     }
 
     private fun loadLocked(preset: WhisperPreset): Int {
-        val f = WhisperModelStore.modelFile(context, preset)
         val prof = WhisperPresets.detect(context)
+        if (!prof.isRamSupported) {
+            state = LlmEngineState.Unavailable("Недостаточно ОЗУ (< 3 ГБ) для офлайн-распознавания")
+            return -3
+        }
+        val f = WhisperModelStore.modelFile(context, preset)
         val effectiveMinCtx = preset.minAudioCtx.coerceAtMost(prof.maxAudioCtxCap)
         val bestOf = if (prof.tier >= 3 && preset == WhisperPreset.MAX) 2 else 1
         TrezerWhisper.nativeSetDeviceProfile(prof.maxAudioCtxCap, prof.recommendedThreads, prof.useFlashAttn, bestOf)

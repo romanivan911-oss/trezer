@@ -76,6 +76,7 @@ data class DeviceProfile(val ramMb: Int, val availMb: Int, val bigCores: Int) {
         else -> 1500
     }
     val useFlashAttn: Boolean get() = tier >= 2
+    val isRamSupported: Boolean get() = ramMb >= 2_800
 }
 
 object WhisperPresets {

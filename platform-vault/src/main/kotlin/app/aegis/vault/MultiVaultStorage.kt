@@ -78,27 +78,73 @@ class MultiVaultStorage(
 
     fun rotateAllHeaders(skipIndex: Int = -1) = Vault.withStableFile {
         val files = listVaultFiles()
-        for ((idx, file) in files.withIndex()) {
-            if (idx == skipIndex || file.length() < Constants.CHUNK) continue
-            val io = FileChannelIO.openExisting(file.toPath()) ?: continue
-            try {
-                val raw0 = io.readChunk(0)
-                val plainHdr = HeaderEnvelope.openOrNull(raw0.copyOfRange(0, Constants.ENVELOPE_TOTAL_SIZE), idx, keyProvider, aead)
-                val updated0 = ByteArray(Constants.CHUNK)
-                if (plainHdr != null) {
-                    val newEnv = HeaderEnvelope.seal(plainHdr, idx, keyProvider, aead, random)
-                    System.arraycopy(newEnv, 0, updated0, 0, Constants.ENVELOPE_TOTAL_SIZE)
-                    val tail = random.bytes(Constants.CHUNK - Constants.ENVELOPE_TOTAL_SIZE)
-                    System.arraycopy(tail, 0, updated0, Constants.ENVELOPE_TOTAL_SIZE, tail.size)
-                    plainHdr.fill(0); newEnv.fill(0)
-                } else {
-                    System.arraycopy(random.bytes(Constants.CHUNK), 0, updated0, 0, Constants.CHUNK)
-                }
-                io.writeChunk(0, updated0); io.fsync()
-                updated0.fill(0); raw0.fill(0)
-            } finally { io.close() }
+        val rotKey = HeaderEnvelope.deriveMaskKey(keyProvider)
+        try {
+            for ((idx, file) in files.withIndex()) {
+                if (idx == skipIndex || file.length() < Constants.CHUNK) continue
+                val io = FileChannelIO.openExisting(file.toPath()) ?: continue
+                try {
+                    val raw0 = io.readChunk(0)
+                    val plainHdr = HeaderEnvelope.openOrNull(raw0.copyOfRange(0, Constants.ENVELOPE_TOTAL_SIZE), idx, keyProvider, aead)
+                    val updated0 = ByteArray(Constants.CHUNK)
+                    if (plainHdr != null) {
+                        val newEnv = HeaderEnvelope.sealWithKey(plainHdr, idx, rotKey, aead, random)
+                        System.arraycopy(newEnv, 0, updated0, 0, Constants.ENVELOPE_TOTAL_SIZE)
+                        val tail = random.bytes(Constants.CHUNK - Constants.ENVELOPE_TOTAL_SIZE)
+                        System.arraycopy(tail, 0, updated0, Constants.ENVELOPE_TOTAL_SIZE, tail.size)
+                        plainHdr.fill(0); newEnv.fill(0)
+                    } else {
+                        System.arraycopy(random.bytes(Constants.CHUNK), 0, updated0, 0, Constants.CHUNK)
+                    }
+                    io.writeChunk(0, updated0); io.fsync()
+                    updated0.fill(0); raw0.fill(0)
+                } finally { io.close() }
+            }
+        } finally {
+            rotKey.fill(0)
         }
         alignAllMtime()
+    }
+
+    private fun seqGuardFile(): File = File(dir.parentFile ?: dir, ".trezer_seq_guard")
+
+    fun expectedSeqForSlot(slotIndex: Int): Long {
+        if (slotIndex < 0) return -1L
+        val f = seqGuardFile()
+        if (!f.isFile) return -1L
+        return runCatching {
+            f.readLines().firstNotNullOfOrNull { line ->
+                val parts = line.split(':')
+                if (parts.size == 2 && parts[0].toIntOrNull() == slotIndex) parts[1].toLongOrNull() else null
+            } ?: -1L
+        }.getOrDefault(-1L)
+    }
+
+    fun recordSeqForFile(file: File, seq: Long) {
+        val idx = listVaultFiles().indexOfFirst { it.absolutePath == file.absolutePath }
+        if (idx < 0 || seq <= 0L) return
+        val map = LinkedHashMap<Int, Long>()
+        val f = seqGuardFile()
+        if (f.isFile) {
+            runCatching {
+                f.readLines().forEach { line ->
+                    val p = line.split(':')
+                    if (p.size == 2) {
+                        val k = p[0].toIntOrNull(); val v = p[1].toLongOrNull()
+                        if (k != null && v != null) map[k] = v
+                    }
+                }
+            }
+        }
+        map[idx] = maxOf(map[idx] ?: 0L, seq)
+        runCatching { f.writeText(map.entries.joinToString("\n") { "${it.key}:${it.value}" }) }
+    }
+
+    fun clearSeqGuard() {
+        runCatching {
+            val f = seqGuardFile()
+            if (f.exists()) { f.writeBytes(random.bytes(64)); f.delete() }
+        }
     }
 
     private fun readUnmaskedHeader(file: File, fileIndex: Int): ByteArray? {
@@ -278,7 +324,8 @@ class MultiVaultStorage(
                 if (!matchLogin && !matchDuress) continue
                 val baseIo = FileChannelIO.openExisting(f.toPath()) ?: continue
                 val poolIo = PoolChunkIO(baseIo, idx, keyProvider, aead, random) { rotateAllHeaders(skipIndex = idx) }
-                when (val res = Vault.open(joined, poolIo, kdf, aead, random, expectedSeq)) {
+                val effSeq = if (expectedSeq >= 0L) expectedSeq else expectedSeqForSlot(idx)
+                when (val res = Vault.open(joined, poolIo, kdf, aead, random, effSeq)) {
                     is Vault.OpenResult.Ok -> {
                         res.session.poolKeyProvider = keyProvider
                         return OpenAttempt(UnlockOutcome.Opened(res.session, res.seq, res.stale), f, poolIo)
@@ -287,6 +334,7 @@ class MultiVaultStorage(
                         activeWipes.incrementAndGet()
                         baseIo.writeChunk(0, random.bytes(Constants.CHUNK))
                         baseIo.fsync()
+                        clearSeqGuard()
                         runCatching { onDuressWipe?.invoke() }
                         val totalChunks = (baseIo.size() / Constants.CHUNK).toInt().coerceAtLeast(1)
                         bgWipeExecutor.execute {
