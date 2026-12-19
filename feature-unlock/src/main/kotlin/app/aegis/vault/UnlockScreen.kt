@@ -118,8 +118,20 @@ fun UnlockScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(TrezerColors.Background).windowInsetsPadding(WindowInsets.navigationBars), verticalArrangement = Arrangement.Bottom) {
-        if (showDiagCode) Text(statusCode ?: "", fontSize = 11.sp, color = TrezerColors.TextCaption, modifier = Modifier.padding(start = 20.dp, top = 8.dp))
+    Column(modifier = Modifier.fillMaxSize().background(TrezerColors.Background).statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars), verticalArrangement = Arrangement.Bottom) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            TextButton(
+                onClick = { if (!busy) { if (controller.hasAnyInput()) clearInputs() else onBack() } },
+                enabled = !busy
+            ) {
+                Text("← Назад", color = Color.White)
+            }
+            if (showDiagCode) Text(statusCode ?: "", fontSize = 11.sp, color = Color.White, modifier = Modifier.padding(end = 12.dp))
+        }
         Spacer(modifier = Modifier.weight(1f))
         Text("Введите контрольную фразу", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
         Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -129,7 +141,7 @@ fun UnlockScreen(
         }
         Spacer(modifier = Modifier.height(8.dp))
         Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(30.dp), contentAlignment = Alignment.CenterStart) {
-            if (busy) Column(verticalArrangement = Arrangement.Center) { TrezerProgressBar(progress = null); Text("Загрузка…", fontSize = 13.sp, color = TrezerColors.TextCaption) }
+            if (busy) Column(verticalArrangement = Arrangement.Center) { TrezerProgressBar(progress = null); Text("Загрузка…", fontSize = 13.sp, color = Color.White) }
             else if (failureText != null) Text(failureText!!, fontSize = 13.sp, color = TrezerColors.ErrorRed)
         }
         Spacer(modifier = Modifier.height(8.dp))
@@ -137,7 +149,7 @@ fun UnlockScreen(
             if (onCreateNewVault != null && !controller.hasAnyInput()) {
                 TrezerPrimaryButton(text = "Создать хранилище", enabled = !busy, onClick = onCreateNewVault, modifier = Modifier.fillMaxWidth())
             } else {
-                TrezerSecondaryButton(text = "Назад", enabled = !busy, onClick = { if (controller.hasAnyInput()) clearInputs() else onBack() }, modifier = Modifier.fillMaxWidth())
+                TrezerPrimaryButton(text = "Далее", enabled = allValid && !busy, onClick = { submitPhrase() }, modifier = Modifier.fillMaxWidth())
             }
         }
         Spacer(modifier = Modifier.height(28.dp))
