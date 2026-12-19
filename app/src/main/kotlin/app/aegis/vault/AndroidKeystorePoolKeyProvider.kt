@@ -19,6 +19,7 @@ class AndroidKeystorePoolKeyProvider(private val alias: String = "trezer_pool_hm
         // должны завершаться даже после мгновенной блокировки экрана.
         val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
             .setDigests(KeyProperties.DIGEST_SHA256)
+            .setKeySize(256)
             .setUserAuthenticationRequired(false)
             .build()
         kg.init(spec)

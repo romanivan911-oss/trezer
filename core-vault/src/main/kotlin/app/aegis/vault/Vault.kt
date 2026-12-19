@@ -46,8 +46,11 @@ object Vault {
 
     fun open(pass: CharArray, io: ChunkIO, kdf: Argon2, aead: Aead, random: RandomSource = Csprng(), expectedSeq: Long = -1L): OpenResult {
         val c0 = io.readChunk(0)
-        if (c0.size < Constants.HEADER) return OpenResult.Corrupt
+        if (c0.size < Constants.HEADER) { c0.fill(0); return OpenResult.Corrupt }
         val hb = c0.copyOfRange(0, Constants.HEADER)
+        c0.fill(0)
+        var plainBufRef: ByteArray? = null
+        try {
         if (!verifyHeaderCrc(hb)) return OpenResult.Corrupt
         if (VaultWiper.isWipedFlagSet(hb)) return OpenResult.Wiped
         val header = runCatching { Header.fromBytes(hb) }.getOrNull() ?: return OpenResult.Corrupt
@@ -77,7 +80,7 @@ object Vault {
         if (idxStart < 1 || idxStart + idxCount > totalChunks) { dek.fill(0); return OpenResult.Corrupt }
 
         val baseNonce = hb.copyOfRange(88, 112)
-        val plainBuf = ByteArray(idxCount * PLAIN_PER_CHUNK)
+        val plainBuf = ByteArray(idxCount * PLAIN_PER_CHUNK).also { plainBufRef = it }
         var pos = 0
         for (k in 0 until idxCount) {
             val ci = idxStart + k
@@ -97,8 +100,12 @@ object Vault {
         val idx = IndexCodec.decodeOrNull(encoded) ?: run { dek.fill(0); return OpenResult.Corrupt }
 
         val idxChunks = (idxStart until idxStart + idxCount).toList()
-        val session = VaultSession(io, hb, header.geomHash, baseNonce, dek, aead, random, Allocator(io.size(), idx.usedChunks + idxChunks), idx, idxChunks, validSb.seq, activeIsA)
+        val session = VaultSession(io, hb.copyOf(), header.geomHash, baseNonce, dek, aead, random, Allocator(io.size(), idx.usedChunks + idxChunks), idx, idxChunks, validSb.seq, activeIsA)
         return OpenResult.Ok(session, validSb.seq, stale = if (expectedSeq < 0L) false else validSb.seq < expectedSeq)
+        } finally {
+            hb.fill(0)
+            plainBufRef?.fill(0)
+        }
     }
 
     fun tryUnwrapSlot(slot: ByteArray, kek: ByteArray, aead: Aead, geomHash: ByteArray, idx: Int): ByteArray? {
