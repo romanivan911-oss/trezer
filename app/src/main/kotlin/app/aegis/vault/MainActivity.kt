@@ -311,7 +311,7 @@ private fun AegisRootScaffold(
                         val transferSource = remember(session, filesRev) { VaultSessionSource(session, { files.state().files.map { it.name } }) }
                         TransferScreen(
                             source = transferSource, state = transferState,
-                            validatePhrase = { ph -> VaultName.fileNameForPhrase(ph) == currentFile.name },
+                            validatePhrase = { ph -> storage.verifyPhraseForFile(currentFile, ph) },
                             onExternalPickerOpen = { open -> lockController.isCopyInProgress = open },
                             onClose = { lockController.onUserActivity(SystemClock.elapsedRealtime()); if (!transferState.busy) showTransferScreen = false },
                             onUserActivity = { lockController.onUserActivity(SystemClock.elapsedRealtime()) }

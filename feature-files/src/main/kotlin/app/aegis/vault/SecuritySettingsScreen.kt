@@ -124,6 +124,17 @@ fun SecuritySettingsScreen(
                     val clipboard = LocalClipboardManager.current
                     val ctx = LocalContext.current
                     var downloadedTitle by remember { mutableStateOf<String?>(null) }
+                    var downloadedPresetId by remember {
+                        mutableStateOf(
+                            runCatching {
+                                val dlDir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
+                                presets.firstOrNull { pr ->
+                                    !pr.installed && pr.downloadUrl.isNotEmpty() &&
+                                        java.io.File(dlDir, pr.downloadUrl.substringAfterLast('/')).let { it.exists() && it.length() > 10_000_000L }
+                                }?.id
+                            }.getOrNull()
+                        )
+                    }
                     val installedItems = presets.filter { it.installed }
                     val activeInstalled = installedItems.firstOrNull { it.selected } ?: installedItems.firstOrNull()
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -176,6 +187,7 @@ fun SecuritySettingsScreen(
                                                 onClick = {
                                                     clipboard.setText(AnnotatedString(item.downloadUrl))
                                                     downloadedTitle = item.title
+                                                    downloadedPresetId = item.id
                                                     runCatching {
                                                         ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.downloadUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                                     }
@@ -184,10 +196,15 @@ fun SecuritySettingsScreen(
                                                 modifier = Modifier.weight(1f)
                                             ) { Text("Скачать") }
                                         }
+                                        val isReadyToImport = downloadedPresetId == item.id
                                         Button(
                                             onClick = { onImportPreset(item.id) },
                                             enabled = importingPresetId == null,
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A), contentColor = Color.White),
+                                            colors = if (isReadyToImport) {
+                                                ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A), contentColor = Color.White)
+                                            } else {
+                                                ButtonDefaults.buttonColors()
+                                            },
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Text(if (isBusy) "$importPct%" else "Импорт", color = Color.White, fontWeight = FontWeight.SemiBold)

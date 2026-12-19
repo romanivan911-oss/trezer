@@ -380,4 +380,30 @@ class MultiVaultStorage(
             true
         } finally { joined.fill(' ') }
     }
+
+    fun verifyPhraseForFile(file: File, joinedPhrase: CharArray): Boolean {
+        val files = listVaultFiles()
+        val idx = files.indexOfFirst { it.absolutePath == file.absolutePath }
+        if (idx < 0) return false
+        val hb = readUnmaskedHeader(file, idx) ?: return false
+        return try {
+            val header = Header.fromBytes(hb)
+            val expectedTag = VaultName.slotTag(keyProvider, header.salt, false, joinedPhrase)
+            val actualTag = hb.copyOfRange(132, 164)
+            if (!java.security.MessageDigest.isEqual(expectedTag, actualTag)) return false
+            val kek = runCatching { kdf.derive(joinedPhrase, header.salt, header.argon2Params) }.getOrNull() ?: return false
+            try {
+                val dek = Vault.tryUnwrapSlot(hb.copyOfRange(128, 128 + Constants.SLOT_SIZE), kek, aead, header.geomHash, 0)
+                val ok = dek != null && !WipeMarker.isWipeMarker(dek)
+                dek?.fill(0)
+                ok
+            } finally {
+                kek.fill(0)
+            }
+        } catch (_: Throwable) {
+            false
+        } finally {
+            hb.fill(0)
+        }
+    }
 }
