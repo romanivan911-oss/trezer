@@ -93,6 +93,17 @@ fun SecuritySettingsScreen(
                 if (statusMsg != null) {
                     Text(statusMsg!!, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                 }
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E293B))
+                ) {
+                    Text(
+                        "Для удобства пользования в первую очередь добавьте 6-значный PIN-код ниже — тогда при сворачивании приложения не придётся каждый раз вводить 7 слов.",
+                        fontSize = 13.sp, lineHeight = 18.sp, color = Color.White,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+
                 Button(
                     onClick = { statusMsg = null; mode = 1 },
                     modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp)
@@ -113,8 +124,21 @@ fun SecuritySettingsScreen(
                     val clipboard = LocalClipboardManager.current
                     val ctx = LocalContext.current
                     var downloadedTitle by remember { mutableStateOf<String?>(null) }
+                    val installedItems = presets.filter { it.installed }
+                    val activeInstalled = installedItems.firstOrNull { it.selected } ?: installedItems.firstOrNull()
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Распознавание речи", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
+                        if (activeInstalled != null) {
+                            Text(
+                                "Установлена и активна: ${activeInstalled.title} (${activeInstalled.quality.substringBefore(" —")})",
+                                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF4ADE80)
+                            )
+                        } else {
+                            Text(
+                                "Модель не установлена. Скачайте нужную модель и нажмите зелёную кнопку «Импорт».",
+                                fontSize = 13.sp, color = Color(0xFFFBBF24)
+                            )
+                        }
                         Text(
                             "1. Нажмите «Скачать» напротив нужной модели — браузер загрузит файл в «Загрузки».\n2. Вернитесь сюда и нажмите «Импорт».",
                             fontSize = 13.sp,
@@ -129,12 +153,17 @@ fun SecuritySettingsScreen(
                         }
                         presets.forEach { item ->
                             val isBusy = importingPresetId == item.id
+                            val badge = when {
+                                item.installed && item.selected -> " • Установлена (активна)"
+                                item.installed -> " • Установлена"
+                                else -> ""
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    (if (item.selected) "● " else "○ ") + item.title + (if (item.recommended) " ★" else ""),
-                                    fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium,
+                                    (if (item.selected && item.installed) "● " else "○ ") + item.title + (if (item.recommended) " ★" else "") + badge,
+                                    fontWeight = if (item.installed) FontWeight.Bold else FontWeight.Medium,
                                     fontSize = 15.sp,
-                                    color = Color.White
+                                    color = if (item.installed) Color(0xFF4ADE80) else Color.White
                                 )
                                 Text(item.quality, fontSize = 13.sp, color = Color.White)
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -158,9 +187,10 @@ fun SecuritySettingsScreen(
                                         Button(
                                             onClick = { onImportPreset(item.id) },
                                             enabled = importingPresetId == null,
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A), contentColor = Color.White),
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text(if (isBusy) "$importPct%" else "Импорт")
+                                            Text(if (isBusy) "$importPct%" else "Импорт", color = Color.White, fontWeight = FontWeight.SemiBold)
                                         }
                                     }
                                 }
