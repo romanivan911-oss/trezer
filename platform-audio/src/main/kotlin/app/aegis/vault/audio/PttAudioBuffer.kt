@@ -11,9 +11,14 @@ object AudioConstants {
 }
 
 class PttAudioBuffer(
-    private val maxBytes: Int = AudioConstants.MAX_PCM_BYTES,
-    private val maxDurationMs: Long = AudioConstants.MAX_DURATION_MS
+    private var maxBytes: Int = AudioConstants.MAX_PCM_BYTES,
+    private var maxDurationMs: Long = AudioConstants.MAX_DURATION_MS
 ) {
+    @Synchronized fun setMaxSeconds(seconds: Int) {
+        val s = seconds.coerceIn(5, 30)
+        maxDurationMs = s * 1000L
+        maxBytes = AudioConstants.SAMPLE_RATE_HZ * AudioConstants.BYTES_PER_SAMPLE * s
+    }
     private val buffer = ByteArray(maxBytes)
     private var offset = 0
     private var recording = false

@@ -202,7 +202,8 @@ private fun AegisRootScaffold(
                     onClose = { lockController.onUserActivity(SystemClock.elapsedRealtime()); openDoc = null; search.rebuildIndex() },
                     onUserActivity = {},
                     onWarmupModel = { whisperEngine.preload() },
-                    onVoiceRecorded = { pcm, cb -> whisperEngine.transcribe(pcm, cb) },
+                    maxRecordSeconds = activePreset.maxRecordSeconds,
+                            onVoiceRecorded = { pcm, cb -> whisperEngine.transcribe(pcm, cb) },
                     voiceEngineState = { whisperEngine.currentEngineState() },
                     onDiagEvent = { name -> runCatching { DiagnosticLog.event(DiagnosticLog.Event.valueOf(name)) } },
                     onLockNow = { openDoc = null; showBackupScreen = false; securitySubScreen = 0; lockState = LockState.CryptoLocked; lockController.lockNow(LockReason.Manual); lockState = lockController.currentState() }

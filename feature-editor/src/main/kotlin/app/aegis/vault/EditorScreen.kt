@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun EditorScreen(
     coordinator: EditorCoordinator, onClose: () -> Unit, onUserActivity: () -> Unit,
+    maxRecordSeconds: Int = 30,
     onVoiceRecorded: (pcmBytes: ByteArray, onTranscribed: (String) -> Unit) -> Unit = { b, _ -> b.fill(0) },
     onWarmupModel: () -> Unit = {},
     onLockNow: () -> Unit = {}, voiceEngineState: () -> LlmEngineState = { LlmEngineState.Ready },
@@ -25,6 +26,7 @@ fun EditorScreen(
     val initEd = (state as? EditorState.Editing) ?: (state as? EditorState.SaveFailed)?.previous
     var fieldValue by remember { mutableStateOf(TextFieldValue(initEd?.text.orEmpty(), TextRange(initEd?.text?.length ?: 0))) }
     val recorder = remember { PttRecorder(context) }
+    LaunchedEffect(maxRecordSeconds) { recorder.setMaxDurationSeconds(maxRecordSeconds) }
     var isHoldingMic by remember { mutableStateOf(false) }; var micDenied by remember { mutableStateOf(false) }
     var micGrantedHint by remember { mutableStateOf(false) }; var voiceSeconds by remember { mutableStateOf(0) }
     var voiceStatus by remember { mutableStateOf<String?>(null) }
@@ -69,7 +71,7 @@ fun EditorScreen(
         title = editing?.docName ?: "", format = editing?.format ?: Format.TXT, value = fieldValue,
         onChange = { next -> val (f, t) = changedRange(fieldValue.text, next.text); fieldValue = next; coordinator.onTextChanged(next.text, f, t); state = coordinator.currentState() },
         onApplyBlockStyle = { st -> coordinator.onTextChanged(fieldValue.text, fieldValue.selection.start, fieldValue.selection.end); coordinator.applyBlockStyle(st); val upd = (coordinator.currentState() as? EditorState.Editing)?.text ?: fieldValue.text; fieldValue = TextFieldValue(upd, TextRange(upd.length)); state = coordinator.currentState() },
-        dirty = editing?.dirty == true, saveFailedReason = bannerError, statusMessage = voiceStatus ?: if (isHoldingMic) "Идёт запись…" else null,
+        dirty = editing?.dirty == true, saveFailedReason = bannerError, statusMessage = voiceStatus ?: if (isHoldingMic) "Идёт запись… ($voiceSeconds / $maxRecordSeconds с)" else null,
         isHoldingMic = isHoldingMic, voiceSeconds = voiceSeconds,
         onMicPressChanged = { pressed ->
             if (pressed) {

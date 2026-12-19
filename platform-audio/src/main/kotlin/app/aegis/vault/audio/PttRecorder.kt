@@ -21,6 +21,7 @@ class PttRecorder(
     fun hasPermission(): Boolean =
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    fun setMaxDurationSeconds(seconds: Int) = buffer.setMaxSeconds(seconds)
     fun isRecording(): Boolean = running
     fun recordedBytes(): Int = buffer.recordedBytes()
     fun peekPcm(): ByteArray = buffer.snapshotCopy()
