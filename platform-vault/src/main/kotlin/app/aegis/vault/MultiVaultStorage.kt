@@ -140,6 +140,24 @@ class MultiVaultStorage(
         runCatching { f.writeText(map.entries.joinToString("\n") { "${it.key}:${it.value}" }) }
     }
 
+    fun clearSeqGuardForSlot(slotIndex: Int) {
+        if (slotIndex < 0) return
+        val f = seqGuardFile()
+        if (!f.isFile) return
+        runCatching {
+            val map = LinkedHashMap<Int, Long>()
+            f.readLines().forEach { line ->
+                val p = line.split(':')
+                if (p.size == 2) {
+                    val k = p[0].toIntOrNull(); val v = p[1].toLongOrNull()
+                    if (k != null && v != null && k != slotIndex) map[k] = v
+                }
+            }
+            if (map.isEmpty()) { f.writeBytes(random.bytes(64)); f.delete() }
+            else f.writeText(map.entries.joinToString("\n") { "${it.key}:${it.value}" })
+        }
+    }
+
     fun clearSeqGuard() {
         runCatching {
             val f = seqGuardFile()

@@ -473,4 +473,59 @@ class PoolV3SecurityTest {
             opened.io?.close()
         } finally { dir.deleteRecursively() }
     }
+
+    @Test
+    fun testDataChunkTamperRejectedAndSeqGuardWipedOnDuress() {
+        val rootTmp = Files.createTempDirectory("trezer_data_tamper_seq").toFile()
+        val poolDir = File(rootTmp, "pool").apply { mkdirs() }
+        try {
+            val prov = SoftwarePoolKeyProvider(ByteArray(32) { 0x95.toByte() })
+            val storage = MultiVaultStorage(poolDir, kdf = kdf, aead = aead, random = random, keyProvider = prov, slotMiB = 16)
+            storage.initializePool(slotCount = 2)
+
+            val w1 = listOf("проверка", "целостности", "чанка", "данных", "при", "порче", "диска").map { it.toCharArray() }
+            val wDuress = listOf("экстренное", "стирание", "файла", "счётчика", "последовательности", "при", "дурессе").map { it.toCharArray() }
+            val f1 = storage.createVault(w1)
+
+            val o1 = storage.openOrDuress(w1)
+            val s1 = (o1.outcome as UnlockOutcome.Opened).session
+            assertTrue(s1.commit(listOf(CommitFile("doc.txt", 0.toByte(), "Секретный текст для проверки Poly1305".toByteArray(), 1L))) is CommitResult.Ok)
+            assertEquals(VaultSession.SlotOpResult.Ok, s1.setDuressPassphrase(Mnemonic.joinWords(w1), Mnemonic.joinWords(wDuress), kdf))
+            val seqAfterCommit = s1.seq
+            s1.close(); o1.io?.close()
+
+            storage.recordSeqForFile(f1, seqAfterCommit)
+            val guardFile = File(rootTmp, ".trezer_seq_guard")
+            assertTrue(guardFile.isFile, ".trezer_seq_guard должен создаваться в родительском каталоге вне pool/")
+
+            // Находим точный data-чанк файла doc.txt через расшифрованный индекс и портим в нём 1 байт
+            val snapBeforeTamper = f1.readBytes()
+            val hdr = HeaderEnvelope.openOrNull(snapBeforeTamper.copyOfRange(0, Constants.ENVELOPE_TOTAL_SIZE), 0, prov, aead)!!
+            val sb = Superblock.pickLatest(hdr.copyOfRange(Constants.SB_A_AT, Constants.SB_A_AT + Constants.SB_SIZE), hdr.copyOfRange(Constants.SB_B_AT, Constants.SB_B_AT + Constants.SB_SIZE))!!
+            val geomHash = Header.fromBytes(hdr).geomHash
+            val kek = kdf.derive(Mnemonic.joinWords(w1), Header.fromBytes(hdr).salt, Header.fromBytes(hdr).argon2Params)
+            val dek = Vault.tryUnwrapSlot(hdr.copyOfRange(128, 128 + Constants.SLOT_SIZE), kek, aead, geomHash, 0)!!
+            val idxPlain = aead.openOrNull(dek, sb.nonce, snapBeforeTamper.copyOfRange(sb.indexAt * Constants.CHUNK, (sb.indexAt + 1) * Constants.CHUNK), Nonce.chunkAad(geomHash, sb.indexAt.toLong()))!!
+            val pLen = java.nio.ByteBuffer.wrap(idxPlain, 0, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+            val decIdx = IndexCodec.decodeOrNull(idxPlain.copyOfRange(4, 4 + pLen))!!
+            val targetDataChunk = decIdx.entries.first { it.name == "doc.txt" }.chunks.first()
+
+            val tampered = snapBeforeTamper.copyOf()
+            tampered[targetDataChunk * Constants.CHUNK + 128] = (tampered[targetDataChunk * Constants.CHUNK + 128].toInt() xor 0x5A).toByte()
+            f1.writeBytes(tampered)
+
+            val oTampered = storage.openOrDuress(w1)
+            assertTrue(oTampered.outcome is UnlockOutcome.Opened)
+            val sTampered = (oTampered.outcome as UnlockOutcome.Opened).session
+            try {
+                assertNull(sTampered.readFile("doc.txt"), "Повреждённый data-чанк должен отклоняться AEAD-проверкой")
+            } finally { sTampered.close(); oTampered.io?.close() }
+
+            // Восстанавливаем валидный снимок и запускаем дуресс -> .trezer_seq_guard должен быть затёрт и удалён
+            f1.writeBytes(snapBeforeTamper)
+            val dRes = storage.openOrDuress(wDuress)
+            assertTrue(dRes.outcome is UnlockOutcome.InvalidPhrase)
+            assertFalse(guardFile.exists(), ".trezer_seq_guard должен удаляться при дуресс-стирании")
+        } finally { rootTmp.deleteRecursively() }
+    }
 }
