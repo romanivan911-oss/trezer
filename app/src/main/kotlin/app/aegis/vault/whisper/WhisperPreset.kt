@@ -14,35 +14,40 @@ enum class WhisperPreset(
     val minAudioCtx: Int,
     val audioCtxPad: Int,
     val maxTokensCap: Int,
-    val wrongModelHint: String
+    val wrongModelHint: String,
+    val downloadUrl: String
 ) {
     MAX(
         id = "max", title = "Максимум",
         quality = "small · q8_0 · 252 МБ — лучшее качество",
         fileName = "whisper_small_q8.bin", expectedBytes = 264_464_607L, approxMb = 252,
         minAudioCtx = 256, audioCtxPad = 16, maxTokensCap = 384,
-        wrongModelHint = "нужен ggml-small-q8_0.bin (264 464 607 байт)"
+        wrongModelHint = "нужен ggml-small-q8_0.bin (264 464 607 байт)",
+        downloadUrl = "https://huggingface.coggml-small-q8_0.bin"
     ),
     BALANCE(
         id = "balance", title = "Баланс",
         quality = "small · q5_1 · 181 МБ",
         fileName = "whisper_small_q5.bin", expectedBytes = 190_085_487L, approxMb = 181,
         minAudioCtx = 256, audioCtxPad = 16, maxTokensCap = 384,
-        wrongModelHint = "нужен ggml-small-q5_1.bin (190 085 487 байт)"
+        wrongModelHint = "нужен ggml-small-q5_1.bin (190 085 487 байт)",
+        downloadUrl = "https://huggingface.coggml-small-q5_1.bin"
     ),
     FAST(
         id = "fast", title = "Быстро",
         quality = "base · q5_1 · 59 МБ — качество среднее",
         fileName = "whisper_base_q5.bin", expectedBytes = 59_707_625L, approxMb = 59,
         minAudioCtx = 128, audioCtxPad = 16, maxTokensCap = 320,
-        wrongModelHint = "нужен ggml-base-q5_1.bin (59 707 625 байт)"
+        wrongModelHint = "нужен ggml-base-q5_1.bin (59 707 625 байт)",
+        downloadUrl = "https://huggingface.coggml-base-q5_1.bin"
     ),
     MINIMUM(
         id = "minimum", title = "Минимум",
         quality = "tiny · q5_1 · 32 МБ — текст часто с ошибками",
         fileName = "whisper_tiny_q5.bin", expectedBytes = 32_152_673L, approxMb = 32,
         minAudioCtx = 96, audioCtxPad = 16, maxTokensCap = 256,
-        wrongModelHint = "нужен ggml-tiny-q5_1.bin (32 152 673 байт)"
+        wrongModelHint = "нужен ggml-tiny-q5_1.bin (32 152 673 байт)",
+        downloadUrl = "https://huggingface.coggml-tiny-q5_1.bin"
     );
 
     companion object {

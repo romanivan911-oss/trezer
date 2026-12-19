@@ -275,7 +275,7 @@ private fun AegisRootScaffold(
                         presets = WhisperPreset.all().map { pr ->
                             val msTok = WhisperPresets.speedMsPerCtxTok(ctx)
                             val rec = if (pr == WhisperPreset.MAX) (msTok > 0f && msTok < 4.0f) else (pr == WhisperPresets.recommend(ctx))
-                            WhisperPresetUi(pr.id, pr.title, pr.quality, pr.wrongModelHint, installedIds.contains(pr.id), activePreset == pr, rec)
+                            WhisperPresetUi(pr.id, pr.title, pr.quality, pr.wrongModelHint, installedIds.contains(pr.id), activePreset == pr, rec, pr.downloadUrl)
                         },
                         diskUsageLine = "Занято: ${WhisperModelStore.totalBytes(ctx) / (1024 * 1024)} МБ из 524 МБ",
                         deviceSpeedLine = WhisperPresets.speedMsPerCtxTok(ctx).let { sp -> if (sp > 0f) String.format(Locale.US, "Скорость: %.2f мс/токен • Фраза 5 с: ~%d мс", sp, WhisperPresets.estimateFiveSecondsMs(ctx)) else "" },
@@ -336,8 +336,7 @@ private fun AegisRootScaffold(
                 val verifier = remember { AppScreenLockHolder.getOrCreate() }
                 if (!verifier.isConfigured()) {
                     LaunchedEffect(Unit) {
-                        openDoc = null; showBackupScreen = false; showTransferScreen = false; securitySubScreen = 0
-                        lockController.cryptoLock()
+                        lockController.onScreenPinVerified(SystemClock.elapsedRealtime())
                         lockState = lockController.currentState()
                     }
                 } else {

@@ -9,7 +9,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -23,7 +26,8 @@ import kotlinx.coroutines.withContext
 
 data class WhisperPresetUi(
     val id: String, val title: String, val quality: String, val hint: String,
-    val installed: Boolean, val selected: Boolean, val recommended: Boolean
+    val installed: Boolean, val selected: Boolean, val recommended: Boolean,
+    val downloadUrl: String = ""
 )
 
 @Composable
@@ -107,43 +111,59 @@ fun SecuritySettingsScreen(
 
                 Card(modifier = Modifier.fillMaxWidth()) {
                     val clipboard = LocalClipboardManager.current
-                    var linkCopied by remember { mutableStateOf(false) }
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val ctx = LocalContext.current
+                    var downloadedTitle by remember { mutableStateOf<String?>(null) }
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text("Распознавание речи", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color.White)
                         Text(
-                            "Скачать модели: https://huggingface.co",
-                            fontSize = 12.sp,
-                            color = TrezerColors.TextCaption
+                            "1. Нажмите «Скачать» напротив нужной модели — браузер загрузит файл в «Загрузки».\n2. Вернитесь сюда и нажмите «Импорт».",
+                            fontSize = 13.sp,
+                            color = Color.White
                         )
-                        OutlinedButton(
-                            onClick = {
-                                clipboard.setText(AnnotatedString("https://huggingface.co"))
-                                linkCopied = true
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(if (linkCopied) "Ссылка скопирована" else "Скопировать ссылку на модели")
+                        if (downloadedTitle != null) {
+                            Text(
+                                "Загрузка «$downloadedTitle» открыта в браузере (ссылка также скопирована). После скачивания нажмите «Импорт».",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                         presets.forEach { item ->
                             val isBusy = importingPresetId == item.id
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(
-                                        (if (item.selected) "● " else "○ ") + item.title + (if (item.recommended) " ★" else ""),
-                                        fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium,
-                                        fontSize = 15.sp,
-                                        modifier = Modifier.weight(1f)
-                                    )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    (if (item.selected) "● " else "○ ") + item.title + (if (item.recommended) " ★" else ""),
+                                    fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 15.sp,
+                                    color = Color.White
+                                )
+                                Text(item.quality, fontSize = 13.sp, color = Color.White)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     if (item.installed) {
-                                        if (!item.selected) OutlinedButton(onClick = { onSelectPreset(item.id) }, enabled = importingPresetId == null) { Text("Выбрать") }
-                                        Button(onClick = { onDeletePreset(item.id) }, enabled = importingPresetId == null, colors = ButtonDefaults.buttonColors(containerColor = TrezerColors.ErrorRed, contentColor = Color.White)) { Text("Удалить", color = Color.White) }
+                                        if (!item.selected) OutlinedButton(onClick = { onSelectPreset(item.id) }, enabled = importingPresetId == null, modifier = Modifier.weight(1f)) { Text("Выбрать") }
+                                        Button(onClick = { onDeletePreset(item.id) }, enabled = importingPresetId == null, colors = ButtonDefaults.buttonColors(containerColor = TrezerColors.ErrorRed, contentColor = Color.White), modifier = Modifier.weight(1f)) { Text("Удалить", color = Color.White) }
                                     } else {
-                                        Button(onClick = { onImportPreset(item.id) }, enabled = importingPresetId == null) {
+                                        if (item.downloadUrl.isNotEmpty()) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    clipboard.setText(AnnotatedString(item.downloadUrl))
+                                                    downloadedTitle = item.title
+                                                    runCatching {
+                                                        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.downloadUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                                    }
+                                                },
+                                                enabled = importingPresetId == null,
+                                                modifier = Modifier.weight(1f)
+                                            ) { Text("Скачать") }
+                                        }
+                                        Button(
+                                            onClick = { onImportPreset(item.id) },
+                                            enabled = importingPresetId == null,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
                                             Text(if (isBusy) "$importPct%" else "Импорт")
                                         }
                                     }
                                 }
-                                Text(item.quality, fontSize = 12.sp, color = TrezerColors.TextCaption)
                             }
                         }
                         if (modelHint != null) Text(modelHint, fontSize = 12.sp, color = TrezerColors.TextCaption)

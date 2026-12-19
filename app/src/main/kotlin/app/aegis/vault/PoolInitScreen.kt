@@ -6,7 +6,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -49,10 +51,9 @@ fun PoolInitScreen(
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().background(TrezerColors.Background).statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 32.dp),
-        verticalArrangement = Arrangement.SpaceBetween
+        modifier = Modifier.fillMaxSize().background(TrezerColors.Background).statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 20.dp)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Инициализация пула хранилищ", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color.White)
             val secLevel = remember { storage.keyProvider.securityLevel() }
             val hwNote = if (secLevel in listOf("STRONGBOX", "TEE", "HARDWARE")) {
@@ -65,7 +66,7 @@ fun PoolInitScreen(
                     "После создания число файлов и их размер не меняются, а занятые и свободные места неотличимы от шума.\n\n" +
                     hwNote + "\n" +
                     "Важно: сброс телефона или удаление приложения уничтожают ключ в Android Keystore — после этого пул невосстановим даже по фразе из 7 слов. Регулярно сохраняйте внешние копии.",
-                fontSize = 13.sp, color = TrezerColors.TextCaption
+                fontSize = 14.sp, lineHeight = 20.sp, color = Color.White
             )
             Spacer(Modifier.height(8.dp))
             for (count in Constants.POOL_SLOT_PRESETS) {
@@ -90,7 +91,7 @@ fun PoolInitScreen(
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (running) {
                 Text("Заполнение пула случайным шумом: $progress%", color = Color.White, fontSize = 14.sp)
                 LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)))
