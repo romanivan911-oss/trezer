@@ -82,12 +82,13 @@ object WhisperModelStore {
             } ?: return ImportOutcome(false, "Не удалось открыть файл")
         } catch (t: Throwable) { part.delete(); return ImportOutcome(false, "Ошибка чтения файла") }
 
-        if (!magicOk || written < MIN_BYTES) { part.delete(); return ImportOutcome(false, "Неверный формат файла (${preset.wrongModelHint})") }
+        if (!magicOk || written != preset.expectedBytes) {
+            part.delete()
+            return ImportOutcome(false, "Неверный файл модели: ${preset.wrongModelHint}")
+        }
         if (dst.exists()) dst.delete()
         if (!part.renameTo(dst)) return ImportOutcome(false, "Не удалось сохранить модель")
-        val diffRatio = abs(written - preset.expectedBytes).toDouble() / preset.expectedBytes.toDouble()
-        val warn = if (diffRatio > 0.05) "Внимание: размер файла отличается от ожидаемого (${preset.wrongModelHint})" else null
-        return ImportOutcome(true, warn)
+        return ImportOutcome(true, null)
     }
 
     fun delete(ctx: Context, preset: WhisperPreset) {

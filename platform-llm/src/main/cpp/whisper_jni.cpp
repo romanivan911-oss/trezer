@@ -313,11 +313,14 @@ Java_app_aegis_vault_whisper_TrezerWhisper_nativeTranscribe(
                 std::string pat = u.substr(off[i], off[i + len] - off[i]);
                 int j = i + len;
                 while (j < n && (u[off[j]] == ' ' || u[off[j]] == ',' || u[off[j]] == '.')) ++j;
+                bool rep = false;
                 if (j + len <= n && u.compare(off[j], off[j + len] - off[j], pat) == 0) {
                     int k = j + len;
                     while (k < n && (u[off[k]] == ' ' || u[off[k]] == ',' || u[off[k]] == '.')) ++k;
-                    if (k + len <= n && u.compare(off[k], off[k + len] - off[k], pat) == 0) return true;
+                    if (k + len <= n && u.compare(off[k], off[k + len] - off[k], pat) == 0) rep = true;
                 }
+                secureZeroString(pat);
+                if (rep) return true;
             }
         }
         return false;
