@@ -229,6 +229,12 @@ class PoolV3SecurityTest {
             storage.createVault(w1)
             storage.createVault(w2)
             assertEquals(0, storage.freeSlotIndices().size)
+            val rawHdr = ByteArray(Constants.HEADER)
+            val expectedSeq = 1_766_130_540_123L
+            Header.writeCreatedSeq(rawHdr, expectedSeq)
+            val sealedEnv = HeaderEnvelope.seal(rawHdr, 0, prov, aead, random)
+            val openedEnv = HeaderEnvelope.openOrNull(sealedEnv, 0, prov, aead)!!
+            assertEquals(expectedSeq, Header.readCreatedSeq(openedEnv))
 
             // 3-й контейнер в пуле на 2 места должен молча перезаписать 1-й (самый старый)
             storage.createVault(w3)
