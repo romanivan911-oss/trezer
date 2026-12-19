@@ -52,7 +52,6 @@ object AppLockHolder {
 class MainActivity : ComponentActivity() {
     private lateinit var llmClient: LlmIpcClient
     private lateinit var lockController: LockController
-    private lateinit var whisperEngine: WhisperEngine
     private var screenOffReceiver: BroadcastReceiver? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         DiagnosticLog.event(DiagnosticLog.Event.ACTIVITY_CREATE); super.onCreate(savedInstanceState)
@@ -60,7 +59,6 @@ class MainActivity : ComponentActivity() {
         val pair = AppLockHolder.getOrCreate(applicationContext)
         lockController = pair.first
         llmClient = pair.second
-        whisperEngine = WhisperEngine(applicationContext)
         screenOffReceiver = lockController.registerScreenOffReceiver(this)
         val storage = MultiVaultStorage(noBackupFilesDir, keyProvider = AndroidKeystorePoolKeyProvider()).apply {
             onDuressWipe = {
@@ -338,7 +336,8 @@ private fun AegisRootScaffold(
                 val verifier = remember { AppScreenLockHolder.getOrCreate() }
                 if (!verifier.isConfigured()) {
                     LaunchedEffect(Unit) {
-                        lockController.onScreenPinVerified(SystemClock.elapsedRealtime())
+                        openDoc = null; showBackupScreen = false; showTransferScreen = false; securitySubScreen = 0
+                        lockController.cryptoLock()
                         lockState = lockController.currentState()
                     }
                 } else {

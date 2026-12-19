@@ -56,8 +56,8 @@ fun SecuritySettingsScreen(
                 onVerifyOldPin = onVerifyOldPin,
                 onSaveNewPin = { newPin ->
                     val ok = onSaveNewPin(newPin)
-                    statusMsg = if (ok) "6-значный PIN обновлён" else "PIN не сохранён: выберите более сложную комбинацию"
-                    mode = 0
+                    if (ok) { statusMsg = "6-значный PIN обновлён"; mode = 0 }
+                    ok
                 },
                 onCancel = { mode = 0 }
             )
@@ -161,7 +161,7 @@ fun SecuritySettingsScreen(
 @Composable
 private fun PinChangeFlow(
     onVerifyOldPin: (CharArray) -> Boolean,
-    onSaveNewPin: (CharArray) -> Unit,
+    onSaveNewPin: (CharArray) -> Boolean,
     onCancel: () -> Unit
 ) {
     var step by remember { mutableStateOf(if (AppScreenLockHolder.getOrCreate().isConfigured()) 0 else 1) }

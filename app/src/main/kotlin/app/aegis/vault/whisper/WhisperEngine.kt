@@ -23,6 +23,7 @@ object TrezerWhisper {
 }
 
 class WhisperEngine(private val context: Context) {
+    private val isDebuggable = (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r ->
         Thread(r, "trezer-whisper").also { it.isDaemon = true }
@@ -57,7 +58,7 @@ class WhisperEngine(private val context: Context) {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO) }
             val rc = loadLocked(preset)
             main.post { onDone?.invoke() }
-            Log.i(TAG, "preload preset=${preset.id} rc=$rc state=$state")
+            if (isDebuggable) Log.i(TAG, "preload preset=${preset.id} rc=$rc state=$state")
         }
     }
 
@@ -67,7 +68,7 @@ class WhisperEngine(private val context: Context) {
             runCatching { TrezerWhisper.nativeFree() }
             loadedPreset = null
             state = if (WhisperModelStore.isInstalled(context, preset)) LlmEngineState.Loading else LlmEngineState.NotInstalled
-            Log.i(TAG, "selectPreset ${preset.id}")
+            if (isDebuggable) Log.i(TAG, "selectPreset ${preset.id}")
         }
     }
 
@@ -100,21 +101,21 @@ class WhisperEngine(private val context: Context) {
             val text = try {
                 TrezerWhisper.nativeTranscribe(pcm, SAMPLE_RATE)
             } catch (t: Throwable) {
-                Log.e(TAG, "nativeTranscribe: ${t.javaClass.simpleName}", t)
+                if (isDebuggable) Log.e(TAG, "nativeTranscribe: ${t.javaClass.simpleName}", t)
                 state = LlmEngineState.Unavailable("ошибка распознавания")
                 ""
             } finally { pcm.fill(0) }
             val encMs = runCatching { TrezerWhisper.nativeLastEncMs() }.getOrDefault(0L)
             val ctxTok = runCatching { TrezerWhisper.nativeLastAudioCtx() }.getOrDefault(0)
             WhisperPresets.recordSpeed(context, encMs, ctxTok)
-            Log.i(TAG, "transcribe ${SystemClock.elapsedRealtime() - t0} ms, preset=${preset.id}")
+            if (isDebuggable) Log.i(TAG, "transcribe ${SystemClock.elapsedRealtime() - t0} ms, preset=${preset.id}")
             main.post { onResult(text) }
         }
     }
 
     fun onIdleTick(nowMs: Long, idleTimeoutMs: Long = IDLE_TIMEOUT_MS) {
         if (state is LlmEngineState.Ready && lastActivityAt > 0L && nowMs - lastActivityAt >= idleTimeoutMs) {
-            Log.i(TAG, "idle timeout reached, freeing whisper model")
+            if (isDebuggable) Log.i(TAG, "idle timeout reached, freeing whisper model")
             free()
         }
     }

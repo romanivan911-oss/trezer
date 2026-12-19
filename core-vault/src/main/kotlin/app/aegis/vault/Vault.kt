@@ -50,13 +50,16 @@ object Vault {
         val hb = c0.copyOfRange(0, Constants.HEADER)
         c0.fill(0)
         var plainBufRef: ByteArray? = null
+        var dekRef: ByteArray? = null
+        var encodedRef: ByteArray? = null
+        var handedOff = false
         try {
         if (!verifyHeaderCrc(hb)) return OpenResult.Corrupt
         if (VaultWiper.isWipedFlagSet(hb)) return OpenResult.Wiped
         val header = runCatching { Header.fromBytes(hb) }.getOrNull() ?: return OpenResult.Corrupt
         if (String(header.magic, Charsets.UTF_8) != Constants.MAGIC || header.version != Constants.VERSION) return OpenResult.Corrupt
 
-        val dek = ByteArray(32)
+        val dek = ByteArray(32).also { dekRef = it }
         var foundSlot: Int? = null
         val kek = kdf.derive(pass, header.salt, header.argon2Params)
         try {
@@ -98,16 +101,19 @@ object Vault {
         val payloadLen = ByteBuffer.wrap(plainBuf, 0, 4).order(ByteOrder.LITTLE_ENDIAN).int
         if (payloadLen < 0 || payloadLen > pos - 4) { dek.fill(0); return OpenResult.Corrupt }
 
-        val encoded = plainBuf.copyOfRange(4, 4 + payloadLen)
+        val encoded = plainBuf.copyOfRange(4, 4 + payloadLen).also { encodedRef = it }
         if (!Sha256Digest().sha256(encoded).contentEquals(validSb.bitmapHash)) { dek.fill(0); return OpenResult.Corrupt }
         val idx = IndexCodec.decodeOrNull(encoded) ?: run { dek.fill(0); return OpenResult.Corrupt }
 
         val idxChunks = (idxStart until idxStart + idxCount).toList()
         val session = VaultSession(io, hb.copyOf(), header.geomHash, baseNonce, dek, aead, random, Allocator(io.size(), idx.usedChunks + idxChunks), idx, idxChunks, validSb.seq, activeIsA)
+        handedOff = true
         return OpenResult.Ok(session, validSb.seq, stale = if (expectedSeq < 0L) false else validSb.seq < expectedSeq)
         } finally {
             hb.fill(0)
             plainBufRef?.fill(0)
+            encodedRef?.fill(0)
+            if (!handedOff) dekRef?.fill(0)
         }
     }
 

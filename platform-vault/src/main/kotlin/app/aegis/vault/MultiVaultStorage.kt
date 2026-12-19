@@ -330,27 +330,27 @@ class MultiVaultStorage(
         } finally { plainHdr.fill(0); outChunk0.fill(0); c0.fill(0); baseIo.close() }
     }
 
-    fun importUnmaskedBackup(input: InputStream, phraseWords: List<CharArray>): Boolean {
+    fun importUnmaskedBackup(input: InputStream, phraseWords: List<CharArray>): Boolean = Vault.withStableFile {
         awaitPendingWipes()
         if (!isPoolInitialized()) initializePool(Constants.DEFAULT_POOL_SLOTS)
         val free = freeSlotIndices()
         val joined = Mnemonic.joinWords(phraseWords)
         try {
-            if (!isPhraseAvailable(joined)) return false
+            if (!isPhraseAvailable(joined)) return@withStableFile false
             val targetBytes = slotMiB.toLong() * 1024L * 1024L
             val c0 = ByteArray(Constants.CHUNK)
             var off0 = 0
             while (off0 < Constants.CHUNK) { val r = input.read(c0, off0, Constants.CHUNK - off0); if (r <= 0) break; off0 += r }
-            if (off0 < Constants.HEADER) return false
+            if (off0 < Constants.HEADER) return@withStableFile false
             val hb = c0.copyOfRange(0, Constants.HEADER)
-            if (!Vault.verifyHeaderCrc(hb)) return false
-            val header = runCatching { Header.fromBytes(hb) }.getOrNull() ?: return false
-            val kek = runCatching { kdf.derive(joined, header.salt, header.argon2Params) }.getOrNull() ?: return false
+            if (!Vault.verifyHeaderCrc(hb)) return@withStableFile false
+            val header = runCatching { Header.fromBytes(hb) }.getOrNull() ?: return@withStableFile false
+            val kek = runCatching { kdf.derive(joined, header.salt, header.argon2Params) }.getOrNull() ?: return@withStableFile false
             val dek = try { Vault.tryUnwrapSlot(hb.copyOfRange(128, 128 + Constants.SLOT_SIZE), kek, aead, header.geomHash, 0) } finally { kek.fill(0) }
-            if (dek == null || WipeMarker.isWipeMarker(dek)) { dek?.fill(0); return false }
+            if (dek == null || WipeMarker.isWipeMarker(dek)) { dek?.fill(0); return@withStableFile false }
             dek.fill(0)
             System.arraycopy(VaultName.slotTag(keyProvider, header.salt, false, joined), 0, hb, 132, 32)
-            hb.fill(0, 128 + 2 * Constants.SLOT_SIZE, 128 + 3 * Constants.SLOT_SIZE)
+            hb.fill(0, 128 + Constants.SLOT_SIZE, 128 + 4 * Constants.SLOT_SIZE)
             Header.writeCreatedSeq(hb, nextCreatedSeq())
             Vault.writeHeaderCrc(hb)
             System.arraycopy(hb, 0, c0, 0, Constants.HEADER)
@@ -362,7 +362,7 @@ class MultiVaultStorage(
                 oldestSlotIndex()
             }
             val targetFile = listVaultFiles()[chosenIdx]
-            val baseIo = FileChannelIO.openExisting(targetFile.toPath()) ?: return false
+            val baseIo = FileChannelIO.openExisting(targetFile.toPath()) ?: return@withStableFile false
             val poolIo = PoolChunkIO(baseIo, chosenIdx, keyProvider, aead, random)
             try {
                 poolIo.writeChunk(0, c0)
@@ -377,7 +377,7 @@ class MultiVaultStorage(
                 buf.fill(0); poolIo.fsync()
             } finally { c0.fill(0); hb.fill(0); poolIo.close() }
             rotateAllHeaders(skipIndex = chosenIdx)
-            return true
+            true
         } finally { joined.fill(' ') }
     }
 }
