@@ -8,6 +8,8 @@
 
 ---
 
+> **Positioning.** TREZER is a prototype of a secure notebook for an ordinary Android smartphone, built for the threats of coercion and against forensic toolkits of the Cellebrite class and similar.
+
 ## Key Architectural Properties
 
 * **Static Storage Pool (`Pool v3`, `N × 256 MiB`):**
