@@ -116,7 +116,7 @@ class PoolV3SecurityTest {
         )
         val forbidden = listOf("Log.d", "Log.i", "Log.w", "Log.e", "println(", "Toast.", "Notification")
         for (rel in paths) {
-            val txt = File("C:/safe", rel).readText(Charsets.UTF_8)
+            val txt = File(if (File("../core-vault").isDirectory) ".." else ".", rel).readText(Charsets.UTF_8)
             for (bad in forbidden) {
                 assertFalse(txt.contains(bad), "Найден запрещённый вызов $bad в $rel")
             }
