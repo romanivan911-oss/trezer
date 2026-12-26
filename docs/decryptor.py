@@ -85,8 +85,9 @@ def parse_header(hb: bytes) -> dict:
         raise ValueError("Контрольная сумма заголовка (CRC-32) не совпадает")
 
     geom_hash = hb[24:56]
-    calc_geom = hashlib.sha256(hb[0:24] + hb[88:128]).digest()
-    if geom_hash != calc_geom:
+    calc_geom_new = hashlib.sha256(hb[0:16] + hb[88:128]).digest()
+    calc_geom_old = hashlib.sha256(hb[0:24] + hb[88:128]).digest()
+    if geom_hash not in (calc_geom_new, calc_geom_old):
         raise ValueError("Хеш геометрии заголовка (geomHash) повреждён")
 
     salt = hb[56:72]

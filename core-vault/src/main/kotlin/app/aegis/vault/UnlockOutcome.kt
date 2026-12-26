@@ -6,4 +6,6 @@ sealed interface UnlockOutcome {
     object CorruptContainer : UnlockOutcome
     object DuressTriggered : UnlockOutcome
     object AlreadyWiped : UnlockOutcome
+    /** P0-2: ключ/оборудование Keystore недоступны — это НЕ «неверная фраза». */
+    object KeystoreUnavailable : UnlockOutcome
 }

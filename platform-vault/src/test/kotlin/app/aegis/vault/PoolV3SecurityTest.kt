@@ -500,7 +500,8 @@ class PoolV3SecurityTest {
 
             // Находим точный data-чанк файла doc.txt через расшифрованный индекс и портим в нём 1 байт
             val snapBeforeTamper = f1.readBytes()
-            val hdr = HeaderEnvelope.openOrNull(snapBeforeTamper.copyOfRange(0, Constants.ENVELOPE_TOTAL_SIZE), 0, prov, aead)!!
+            val slotIdx = poolDir.listFiles()!!.filter { it.name.endsWith(".bin") }.sortedBy { it.name }.indexOfFirst { it.name == f1.name }
+            val hdr = HeaderEnvelope.openOrNull(snapBeforeTamper.copyOfRange(0, Constants.ENVELOPE_TOTAL_SIZE), slotIdx, prov, aead)!!
             val sb = Superblock.pickLatest(hdr.copyOfRange(Constants.SB_A_AT, Constants.SB_A_AT + Constants.SB_SIZE), hdr.copyOfRange(Constants.SB_B_AT, Constants.SB_B_AT + Constants.SB_SIZE))!!
             val geomHash = Header.fromBytes(hdr).geomHash
             val kek = kdf.derive(Mnemonic.joinWords(w1), Header.fromBytes(hdr).salt, Header.fromBytes(hdr).argon2Params)
