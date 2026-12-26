@@ -12,8 +12,8 @@
 
 | Артефакт | Файл | Размер | SHA-256 |
 |---|---|---|---|
-| **Android APK** | `TREZER-v1.1.2-release.apk` | `37 125 799` байт | `36adf6c379ddd446a125ad52475acd44e04d1d5f03920de049efeb5b62c887e9` |
-| **ПК-декриптор (Windows)** | `TrezerDecryptor.exe` | `17 735 119` байт | `02c34756dab599223883ed4c7674b5a3246c1074750caaead6a3213d3bae8080` |
+| **Android APK** | `TREZER-v1.1.2-release.apk` | 37 182 108 байт | `36adf6c379ddd446a125ad52475acd44e04d1d5f03920de049efeb5b62c887e9` |
+| **ПК-декриптор (Windows)** | `TrezerDecryptor.exe` | 11 586 049 байт | `02c34756dab599223883ed4c7674b5a3246c1074750caaead6a3213d3bae8080` |
 
 ---
 
