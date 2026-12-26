@@ -6,6 +6,9 @@ import android.provider.OpenableColumns
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.MessageDigest
 import kotlin.math.abs
 
 data class ImportOutcome(val ok: Boolean, val warning: String? = null)
@@ -55,6 +58,45 @@ object WhisperModelStore {
         }
     }.getOrDefault(false)
 
+    internal fun copyAndVerifyStream(
+        ins: InputStream,
+        out: OutputStream?,
+        expectedBytes: Long,
+        expectedSha256: String,
+        wrongModelHint: String,
+        totalHint: Long = expectedBytes,
+        onProgress: (Long, Long) -> Unit = { _, _ -> }
+    ): ImportOutcome {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var written = 0L
+        var magicOk = false
+        val buf = ByteArray(1 shl 20)
+        var read = ins.read(buf)
+        while (read > 0) {
+            if (written == 0L && read >= 4) {
+                magicOk = buf[0] == 0x6C.toByte() && buf[1] == 0x6D.toByte() && buf[2] == 0x67.toByte() && buf[3] == 0x67.toByte()
+            }
+            out?.write(buf, 0, read)
+            digest.update(buf, 0, read)
+            written += read
+            if (written > (expectedBytes * 1.05).toLong()) {
+                return ImportOutcome(false, "Файл превышает допустимый размер ($wrongModelHint)")
+            }
+            onProgress(written, if (totalHint > 0) totalHint else written)
+            read = ins.read(buf)
+        }
+        if (!magicOk || written != expectedBytes) {
+            return ImportOutcome(false, "Неверный файл модели: $wrongModelHint")
+        }
+        if (expectedSha256.isNotEmpty()) {
+            val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
+            if (!actualHex.equals(expectedSha256, ignoreCase = true)) {
+                return ImportOutcome(false, "Контрольная сумма SHA-256 модели не совпадает ($wrongModelHint)")
+            }
+        }
+        return ImportOutcome(true, null)
+    }
+
     fun importFromUri(ctx: Context, preset: WhisperPreset, uri: Uri, onProgress: (Long, Long) -> Unit = { _, _ -> }): ImportOutcome {
         val resolver = ctx.contentResolver
         var total = 0L
@@ -66,25 +108,22 @@ object WhisperModelStore {
         val dst = modelFile(ctx, preset)
         val part = File(dst.parentFile, dst.name + PART_SUFFIX)
         if (part.exists()) part.delete()
-        var written = 0L; var magicOk = false
-        try {
+        val verifyRes = try {
             resolver.openInputStream(uri)?.use { ins ->
                 FileOutputStream(part).use { out ->
-                    val buf = ByteArray(1 shl 20); var read = ins.read(buf)
-                    while (read > 0) {
-                        if (written == 0L && read >= 4) magicOk = buf[0] == 0x6C.toByte() && buf[1] == 0x6D.toByte() && buf[2] == 0x67.toByte() && buf[3] == 0x67.toByte()
-                        out.write(buf, 0, read); written += read
-                        if (written > (preset.expectedBytes * 1.05).toLong()) { part.delete(); return ImportOutcome(false, "Файл превышает допустимый размер (${preset.wrongModelHint})") }
-                        onProgress(written, if (total > 0) total else written); read = ins.read(buf)
-                    }
-                    out.fd.sync()
+                    val r = copyAndVerifyStream(ins, out, preset.expectedBytes, preset.expectedSha256, preset.wrongModelHint, total, onProgress)
+                    if (r.ok) out.fd.sync()
+                    r
                 }
             } ?: return ImportOutcome(false, "Не удалось открыть файл")
-        } catch (t: Throwable) { part.delete(); return ImportOutcome(false, "Ошибка чтения файла") }
-
-        if (!magicOk || written != preset.expectedBytes) {
+        } catch (t: Throwable) {
             part.delete()
-            return ImportOutcome(false, "Неверный файл модели: ${preset.wrongModelHint}")
+            return ImportOutcome(false, "Ошибка чтения файла")
+        }
+
+        if (!verifyRes.ok) {
+            part.delete()
+            return verifyRes
         }
         if (dst.exists()) dst.delete()
         if (!part.renameTo(dst)) return ImportOutcome(false, "Не удалось сохранить модель")

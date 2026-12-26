@@ -12,6 +12,7 @@ enum class WhisperPreset(
     val quality: String,
     val fileName: String,
     val expectedBytes: Long,
+    val expectedSha256: String,
     val approxMb: Int,
     val minAudioCtx: Int,
     val audioCtxPad: Int,
@@ -23,7 +24,8 @@ enum class WhisperPreset(
     MAX(
         id = "max", title = "Максимум",
         quality = "small · q8_0 · 252 МБ · запись до 30 с — лучшее качество (8–12 ГБ ОЗУ)",
-        fileName = "whisper_small_q8.bin", expectedBytes = 264_464_607L, approxMb = 252,
+        fileName = "whisper_small_q8.bin", expectedBytes = 264_464_607L,
+        expectedSha256 = "49c8fb02b65e6049d5fa6c04f81f53b867b5ec9540406812c643f177317f779f", approxMb = 252,
         minAudioCtx = 320, audioCtxPad = 24, maxTokensCap = 448, maxRecordSeconds = 30,
         wrongModelHint = "нужен ggml-small-q8_0.bin (264 464 607 байт)",
         downloadUrl = HF_BASE + "ggml-small-q8_0.bin"
@@ -31,7 +33,8 @@ enum class WhisperPreset(
     BALANCE(
         id = "balance", title = "Баланс",
         quality = "small · q5_1 · 181 МБ · запись до 30 с — высокая точность (6+ ГБ ОЗУ)",
-        fileName = "whisper_small_q5.bin", expectedBytes = 190_085_487L, approxMb = 181,
+        fileName = "whisper_small_q5.bin", expectedBytes = 190_085_487L,
+        expectedSha256 = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", approxMb = 181,
         minAudioCtx = 256, audioCtxPad = 24, maxTokensCap = 384, maxRecordSeconds = 30,
         wrongModelHint = "нужен ggml-small-q5_1.bin (190 085 487 байт)",
         downloadUrl = HF_BASE + "ggml-small-q5_1.bin"
@@ -39,7 +42,8 @@ enum class WhisperPreset(
     FAST(
         id = "fast", title = "Быстро",
         quality = "base · q5_1 · 59 МБ · запись до 15 с — оптимально для 4 ГБ ОЗУ",
-        fileName = "whisper_base_q5.bin", expectedBytes = 59_707_625L, approxMb = 59,
+        fileName = "whisper_base_q5.bin", expectedBytes = 59_707_625L,
+        expectedSha256 = "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", approxMb = 59,
         minAudioCtx = 192, audioCtxPad = 24, maxTokensCap = 320, maxRecordSeconds = 15,
         wrongModelHint = "нужен ggml-base-q5_1.bin (59 707 625 байт)",
         downloadUrl = HF_BASE + "ggml-base-q5_1.bin"
@@ -47,7 +51,8 @@ enum class WhisperPreset(
     MINIMUM(
         id = "minimum", title = "Минимум",
         quality = "tiny · q5_1 · 32 МБ · запись до 15 с — для 3–4 ГБ ОЗУ и слабых CPU",
-        fileName = "whisper_tiny_q5.bin", expectedBytes = 32_152_673L, approxMb = 32,
+        fileName = "whisper_tiny_q5.bin", expectedBytes = 32_152_673L,
+        expectedSha256 = "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7", approxMb = 32,
         minAudioCtx = 192, audioCtxPad = 16, maxTokensCap = 256, maxRecordSeconds = 15,
         wrongModelHint = "нужен ggml-tiny-q5_1.bin (32 152 673 байт)",
         downloadUrl = HF_BASE + "ggml-tiny-q5_1.bin"
